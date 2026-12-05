@@ -77,6 +77,19 @@ func TestFlag(t *testing.T) {
 	}
 }
 
+func TestFlagSkipsPlatformOverrides(t *testing.T) {
+	t.Parallel()
+	flag := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+	cmdArgs := ParseConfigFlag(flag)
+	for _, name := range []string{"windows", "darwin", "linux"} {
+		assert.Nil(t, flag.Lookup("build."+name+",omitempty"))
+		assert.Nil(t, flag.Lookup("build."+name))
+	}
+	for key := range cmdArgs {
+		assert.NotContains(t, key, ",")
+	}
+}
+
 func TestConfigRuntimeArgs(t *testing.T) {
 	// table driven tests
 	type testCase struct {
