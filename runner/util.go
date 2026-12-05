@@ -530,6 +530,12 @@ func setTage2Map(root string, t reflect.Type, v reflect.Value, m map[string]Toml
 			continue
 		}
 
+		// tables behind a pointer (e.g. the build.windows/darwin/linux overrides)
+		// cannot be expressed as CLI flags either
+		if field.Type.Kind() == reflect.Ptr && field.Type.Elem().Kind() == reflect.Struct {
+			continue
+		}
+
 		tomlPath := root + tomlVal
 		path := fieldPath + field.Name
 		var v *string
