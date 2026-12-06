@@ -41,16 +41,18 @@ func TestAtomicSaveTriggersRebuild(t *testing.T) {
 	waitForBody(t, url, "v3")
 }
 
-// With the default stop_on_error = false, a broken build must not take the
-// running app down, and fixing the code must bring the new version up.
-func TestBuildErrorKeepsOldAppRunning(t *testing.T) {
+// With the default stop_on_error = false, a broken build restarts the last
+// good binary, so the old version is served again. Fixing the code must bring
+// the new version up. The app may be briefly down while air restarts it (and
+// on Windows it is stopped before building), so wait instead of checking once.
+func TestBuildErrorServesOldVersion(t *testing.T) {
 	t.Parallel()
 	dir, url, air := startHTTPApp(t)
 	main := filepath.Join(dir, "main.go")
 
 	replaceInFile(t, main, `const msg = "v1"`, `const msg = "v1" +`)
 	air.waitForLogCount(t, "failed to build", 1)
-	requireBody(t, url, "v1")
+	waitForBody(t, url, "v1")
 
 	replaceInFile(t, main, `const msg = "v1" +`, `const msg = "v2"`)
 	waitForBody(t, url, "v2")

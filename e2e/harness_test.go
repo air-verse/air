@@ -126,12 +126,6 @@ func waitForBody(t *testing.T, url, want string) {
 	}, waitTimeout, pollInterval, "want body %q from %s", want, url)
 }
 
-// requireBody checks the current response body once.
-func requireBody(t *testing.T, url, want string) {
-	t.Helper()
-	require.Equal(t, want, httpBody(url))
-}
-
 // replaceInFile rewrites path with from replaced by to, in place.
 func replaceInFile(t *testing.T, path, from, to string) {
 	t.Helper()
