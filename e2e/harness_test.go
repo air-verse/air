@@ -49,7 +49,8 @@ func (b *syncBuffer) String() string {
 
 // airProcess is a running air instance with its combined output.
 type airProcess struct {
-	out *syncBuffer
+	out  *syncBuffer
+	stop func()
 }
 
 // startAir starts air in dir and stops it when the test ends. On failure the
@@ -67,21 +68,29 @@ func startAir(t *testing.T, dir string, env []string, args ...string) *airProces
 	cmd.WaitDelay = stopTimeout
 	require.NoError(t, cmd.Start())
 
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		_ = cmd.Wait()
+	})
+	t.Cleanup(func() {
+		stop()
 		if t.Failed() {
 			t.Logf("air output:\n%s", out.String())
 		}
 	})
-	return &airProcess{out: out}
+	return &airProcess{out: out, stop: stop}
+}
+
+// logCount returns how many times substr appears in the output so far.
+func (p *airProcess) logCount(substr string) int {
+	return strings.Count(p.out.String(), substr)
 }
 
 // waitForLogCount waits until substr appears at least n times in the output.
 func (p *airProcess) waitForLogCount(t *testing.T, substr string, n int) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		return strings.Count(p.out.String(), substr) >= n
+		return p.logCount(substr) >= n
 	}, waitTimeout, pollInterval, "want %d occurrence(s) of %q in air output", n, substr)
 }
 
@@ -124,6 +133,13 @@ func waitForBody(t *testing.T, url, want string) {
 	require.Eventually(t, func() bool {
 		return httpBody(url) == want
 	}, waitTimeout, pollInterval, "want body %q from %s", want, url)
+}
+
+// writeFile writes content to path, creating parent dirs as needed.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
 // replaceInFile rewrites path with from replaced by to, in place.
