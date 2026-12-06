@@ -37,6 +37,10 @@ test:
 test-ci:
 	@CI=true go test ./... -v -timeout=5m
 
+.PHONY: test-e2e
+test-e2e:
+	@go test -tags e2e ./e2e/... -v -count=1 -timeout=10m
+
 .PHONY: ci
 ci: init
 	@$(GO) mod tidy
