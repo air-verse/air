@@ -36,7 +36,7 @@ Guidelines for contributors and AI coding agents working in this repository.
 
 ## Build / Lint / Test
 
-- Install tools + hook: `make init` (goimports + golangci-lint v2.6.1).
+- Install tools + hook: `make init` (goimports + golangci-lint v2.15.0).
 - Format + lint staged Go files: `make check`.
 - Format + lint all Go files: `make check scope=all`.
 - Build binary: `make build` (runs `make check` first).

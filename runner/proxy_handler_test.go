@@ -102,7 +102,7 @@ func TestProxy_proxyHandlerStreamingWithoutFlusher(t *testing.T) {
 func TestProxy_proxyHandlerForwardsUnparsedBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		assert.Equal(t, "%zz=1", string(body))
 	}))
 	defer srv.Close()
