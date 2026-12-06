@@ -148,6 +148,20 @@ func freePort(t *testing.T) string {
 	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 }
 
+// requirePortFree waits until nothing listens on port, e.g. to prove that no
+// app process outlived air.
+func requirePortFree(t *testing.T, port string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		l, err := net.Listen("tcp", "127.0.0.1:"+port)
+		if err != nil {
+			return false
+		}
+		_ = l.Close()
+		return true
+	}, stopTimeout, pollInterval, "port %s still in use", port)
+}
+
 var httpClient = &http.Client{Timeout: 2 * time.Second}
 
 // httpBody returns the response body, or "" if the request fails.
