@@ -4,8 +4,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func find(s map[int32]*Subscriber, id int32) bool {
@@ -128,4 +130,69 @@ func TestProxyStreamReloadAndBuildFailedNoSubscribers(t *testing.T) {
 	assert.NotPanics(t, func() {
 		stream.BuildFailed(BuildFailedMsg{Error: "err", Command: "go build", Output: "out"})
 	})
+}
+
+func TestProxyStreamConcurrentBroadcastAndLifecycle(t *testing.T) {
+	t.Parallel()
+
+	stream := NewProxyStream()
+	var wg sync.WaitGroup
+
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				sub := stream.AddSubscriber()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					for range sub.msgCh {
+					}
+				}()
+				stream.Reload()
+				stream.BuildFailed(BuildFailedMsg{Error: "err", Command: "go build", Output: "out"})
+				stream.RemoveSubscriber(sub.id)
+				<-done
+			}
+		}()
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 10 {
+			stream.Stop()
+		}
+	}()
+
+	wg.Wait()
+}
+
+func TestProxyStreamSlowSubscriberDoesNotBlockBroadcast(t *testing.T) {
+	t.Parallel()
+
+	stream := NewProxyStream()
+	slow := stream.AddSubscriber()
+	active := stream.AddSubscriber()
+	t.Cleanup(stream.Stop)
+
+	done := make(chan struct{})
+	go func() {
+		stream.BuildFailed(BuildFailedMsg{Error: "err", Command: "go build", Output: "out"})
+		stream.Reload()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		require.FailNow(t, "broadcast blocked on slow subscriber")
+	}
+
+	msg := <-active.msgCh
+	require.Equal(t, StreamMessageReload, msg.Type)
+
+	slowMsg := <-slow.msgCh
+	require.Equal(t, StreamMessageReload, slowMsg.Type)
 }

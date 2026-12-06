@@ -41,19 +41,23 @@ func NewProxyStream() *ProxyStream {
 }
 
 func (stream *ProxyStream) Stop() {
-	for id := range stream.subscribers {
-		stream.RemoveSubscriber(id)
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+
+	for id, sub := range stream.subscribers {
+		close(sub.msgCh)
+		delete(stream.subscribers, id)
 	}
-	stream.count = atomic.Int32{}
+	stream.count.Store(0)
 }
 
 func (stream *ProxyStream) AddSubscriber() *Subscriber {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
-	stream.count.Add(1)
+	id := stream.count.Add(1)
 
-	sub := &Subscriber{id: stream.count.Load(), msgCh: make(chan StreamMessage)}
-	stream.subscribers[stream.count.Load()] = sub
+	sub := &Subscriber{id: id, msgCh: make(chan StreamMessage, 1)}
+	stream.subscribers[id] = sub
 	return sub
 }
 
@@ -61,28 +65,44 @@ func (stream *ProxyStream) RemoveSubscriber(id int32) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 
-	if _, ok := stream.subscribers[id]; ok {
-		close(stream.subscribers[id].msgCh)
+	if sub, ok := stream.subscribers[id]; ok {
+		close(sub.msgCh)
 		delete(stream.subscribers, id)
 	}
 }
 
-func (stream *ProxyStream) Reload() {
+func (stream *ProxyStream) broadcast(msg StreamMessage) {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+
 	for _, sub := range stream.subscribers {
-		sub.msgCh <- StreamMessage{
-			Type: StreamMessageReload,
-			Data: nil,
+		select {
+		case sub.msgCh <- msg:
+		default:
+			select {
+			case <-sub.msgCh:
+			default:
+			}
+			select {
+			case sub.msgCh <- msg:
+			default:
+			}
 		}
 	}
 }
 
+func (stream *ProxyStream) Reload() {
+	stream.broadcast(StreamMessage{
+		Type: StreamMessageReload,
+		Data: nil,
+	})
+}
+
 func (stream *ProxyStream) BuildFailed(err BuildFailedMsg) {
-	for _, sub := range stream.subscribers {
-		sub.msgCh <- StreamMessage{
-			Type: StreamMessageBuildFailed,
-			Data: err,
-		}
-	}
+	stream.broadcast(StreamMessage{
+		Type: StreamMessageBuildFailed,
+		Data: err,
+	})
 }
 
 func (m StreamMessage) AsSSE() string {
