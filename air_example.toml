@@ -12,7 +12,9 @@ tmp_dir = "tmp"
 env_files = [".env"]
 
 [build]
-# Array of commands to run before each build
+# Array of commands to run before each build.
+# A change during a build kills the running pre_cmd or cmd, so keep them safe to interrupt
+# (for example, write generated files to a temp path and rename them into place).
 pre_cmd = ["echo 'hello air' > pre_cmd.txt"]
 # Just plain old shell command. You could use `make` as well.
 cmd = "go build -o ./tmp/main ."
@@ -51,6 +53,7 @@ poll = false
 # Poll interval (defaults to the minimum interval of 500ms).
 poll_interval = 500 # ms
 # It's not necessary to trigger build each time file changes if it's too frequent.
+# A change during a build kills that build's pre_cmd and cmd and starts a new build.
 delay = 0 # ms
 # Stop running old binary when build errors occur.
 stop_on_error = true
