@@ -57,3 +57,22 @@ func TestBuildErrorServesOldVersion(t *testing.T) {
 	replaceInFile(t, main, `const msg = "v1" +`, `const msg = "v2"`)
 	waitForBody(t, url, "v2")
 }
+
+// With stop_on_error = true, a broken build must stop the running app, and
+// fixing the code must bring the new version up.
+func TestStopOnErrorStopsApp(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	port := freePort(t)
+	url := "http://127.0.0.1:" + port
+	air := startAir(t, dir, []string{"PORT=" + port}, "--build.stop_on_error", "true")
+	waitForBody(t, url, "v1")
+	main := filepath.Join(dir, "main.go")
+
+	replaceInFile(t, main, `const msg = "v1"`, `const msg = "v1" +`)
+	air.waitForLogCount(t, "failed to build", 1)
+	waitForBody(t, url, "")
+
+	replaceInFile(t, main, `const msg = "v1" +`, `const msg = "v2"`)
+	waitForBody(t, url, "v2")
+}
