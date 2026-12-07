@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -132,6 +133,23 @@ func TestProxy_proxyHandler(t *testing.T) {
 				require.NoError(t, json.NewDecoder(resp.Body).Decode(&r))
 				assert.Equal(t, "/a/b/c", resp.URL.Path)
 				assert.Equal(t, "bar", r.Foo)
+			},
+		},
+		{
+			name: "post_multipart_request_with_query_string",
+			req: func() *http.Request {
+				var buf bytes.Buffer
+				mw := multipart.NewWriter(&buf)
+				require.NoError(t, mw.WriteField("foo", "bar"))
+				require.NoError(t, mw.Close())
+				req := httptest.NewRequest("POST", fmt.Sprintf("http://localhost:%d?q=%s", proxyPort, "air"), &buf)
+				req.Header.Set("Content-Type", mw.FormDataContentType())
+				return req
+			},
+			assert: func(resp *http.Request) {
+				require.NoError(t, resp.ParseMultipartForm(1024))
+				assert.Equal(t, "bar", resp.MultipartForm.Value["foo"][0])
+				assert.Equal(t, "q=air", resp.URL.Query().Encode())
 			},
 		},
 		{
@@ -867,6 +885,72 @@ func TestProxy_appStartTimeout(t *testing.T) {
 					assert.NotContains(t, body, tt.expectNotInBody, "response should not contain unexpected content")
 				}
 			}
+		})
+	}
+}
+
+func TestProxy_proxyHandler_RetryResendsRequestBody(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		body   string
+	}{
+		{
+			name:   "post_with_body",
+			method: "POST",
+			body:   `{"seconds":60}`,
+		},
+		{
+			name:   "get_without_body",
+			method: "GET",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			appPort, closePort := GetPort()
+			closePort()
+
+			var (
+				mu     sync.Mutex
+				bodies []string
+			)
+			srv := &http.Server{
+				Addr: fmt.Sprintf("localhost:%d", appPort),
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					mu.Lock()
+					bodies = append(bodies, string(b))
+					mu.Unlock()
+					w.WriteHeader(http.StatusOK)
+				}),
+			}
+			defer srv.Close()
+
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				_ = srv.ListenAndServe()
+			}()
+
+			proxy := NewProxy(&cfgProxy{
+				Enabled:         true,
+				ProxyPort:       proxyPort,
+				AppPort:         appPort,
+				AppStartTimeout: 2000,
+			})
+			front := httptest.NewServer(http.HandlerFunc(proxy.proxyHandler))
+			defer front.Close()
+
+			req, err := http.NewRequest(tt.method, front.URL, strings.NewReader(tt.body))
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, []string{tt.body}, bodies)
 		})
 	}
 }

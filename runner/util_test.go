@@ -1203,6 +1203,41 @@ func TestIsDangerousRoot(t *testing.T) {
 	}
 }
 
+func TestIsDangerousRootHomeIsSymlink(t *testing.T) {
+	realHome := t.TempDir()
+	// Temp directories on some OSs (like macOS) are themselves symlinks.
+	realHome, err := filepath.EvalSymlinks(realHome)
+	require.NoError(t, err)
+
+	linkHome := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(realHome, linkHome); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		home string
+		path string
+	}{
+		{name: "home is a symlink", home: linkHome, path: realHome},
+		{name: "root is a symlink to home", home: realHome, path: linkHome},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", tt.home)
+			t.Setenv("USERPROFILE", tt.home)
+
+			isDangerous, desc := isDangerousRoot(tt.path)
+			assert.True(t, isDangerous, "expected %s to be detected as home %s", tt.path, tt.home)
+			assert.Equal(t, "home directory (~)", desc)
+
+			isDangerous, _ = isDangerousRoot(filepath.Join(tt.path, "project"))
+			assert.False(t, isDangerous)
+		})
+	}
+}
+
 // Regression test for https://github.com/air-verse/air/issues/531. Makes sure
 // that if the project's root directory is a symlink, it will be correctly
 // expanded.
