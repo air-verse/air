@@ -6,7 +6,7 @@ LDFLAGS += -X "main.airVersion=$(AIRVER)"
 LDFLAGS += -X "main.goVersion=$(shell go version | sed -r 's/go version go(.*)\ .*/\1/')"
 
 GO := GO111MODULE=on CGO_ENABLED=0 go
-GOLANGCI_LINT_VERSION = v2.13.1
+GOLANGCI_LINT_VERSION = v2.15.0
 GOLANGCI_LINT_CURRENT := $(shell golangci-lint --version 2>/dev/null | sed -n 's/.*version \([0-9.]*\).*/v\1/p')
 
 .PHONY: init
@@ -36,6 +36,10 @@ test:
 .PHONY: test-ci
 test-ci:
 	@CI=true go test ./... -v -timeout=5m
+
+.PHONY: test-e2e
+test-e2e:
+	@go test -tags e2e ./e2e/... -v -count=1 -timeout=10m
 
 .PHONY: ci
 ci: init

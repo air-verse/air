@@ -36,7 +36,7 @@ Guidelines for contributors and AI coding agents working in this repository.
 
 ## Build / Lint / Test
 
-- Install tools + hook: `make init` (goimports + golangci-lint v2.6.1).
+- Install tools + hook: `make init` (goimports + golangci-lint v2.15.0).
 - Format + lint staged Go files: `make check`.
 - Format + lint all Go files: `make check scope=all`.
 - Build binary: `make build` (runs `make check` first).
@@ -44,6 +44,7 @@ Guidelines for contributors and AI coding agents working in this repository.
 - CI prep (module tidy): `make ci`.
 - Full test suite: `go test ./...` or `make test` (race + timeout).
 - CI tests: `make test-ci` (CI=true, longer timeout).
+- E2E tests: `make test-e2e` (builds the real `air` binary; `e2e` build tag).
 - Pre-commit hook: runs `./hack/check.sh` on staged files.
 
 ### Single Test Recipes
@@ -98,6 +99,8 @@ Guidelines for contributors and AI coding agents working in this repository.
 - Helpers: use `t.Helper`, `t.TempDir`, `t.Setenv`, `t.Cleanup`.
 - Assertions: use `testify/require` for fatal checks, `testify/assert` for soft checks.
 - Fixtures: prefer `_testdata` and temp dirs; avoid network dependencies.
+- E2E: add CLI-level scenarios under `e2e/` with the `//go:build e2e` tag;
+  use the helpers in `e2e/harness_test.go` and wait on conditions, not sleeps.
 - OS coverage: use `*_windows_test.go`, `*_linux_test.go` for platform behavior.
 
 ## Config / CLI Discipline

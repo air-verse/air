@@ -530,6 +530,12 @@ func setTage2Map(root string, t reflect.Type, v reflect.Value, m map[string]Toml
 			continue
 		}
 
+		// tables behind a pointer (e.g. the build.windows/darwin/linux overrides)
+		// cannot be expressed as CLI flags either
+		if field.Type.Kind() == reflect.Ptr && field.Type.Elem().Kind() == reflect.Struct {
+			continue
+		}
+
 		tomlPath := root + tomlVal
 		path := fieldPath + field.Name
 		var v *string
@@ -574,25 +580,41 @@ func isDangerousRoot(path string) (bool, string) {
 		return false, ""
 	}
 	absPath = filepath.Clean(absPath)
+	// Resolve symlinks so that e.g. a $HOME of /home/user still matches a
+	// working directory reported as /var/home/user (Fedora Silverblue) or
+	// /private/var/... (macOS).
+	resolvedPath := resolveSymlinks(absPath)
+
+	matches := func(target string) bool {
+		target = filepath.Clean(target)
+		return absPath == target || resolvedPath == resolveSymlinks(target)
+	}
 
 	// Check root directory
-	if absPath == "/" {
+	if matches("/") {
 		return true, "root directory (/)"
 	}
 
 	// Check home directory
 	home, err := os.UserHomeDir()
-	if err == nil {
-		home = filepath.Clean(home)
-		if absPath == home {
-			return true, "home directory (~)"
-		}
+	if err == nil && matches(home) {
+		return true, "home directory (~)"
 	}
 
 	// Check /root (root user's home, in case UserHomeDir returns something else)
-	if absPath == "/root" {
+	if matches("/root") {
 		return true, "/root directory"
 	}
 
 	return false, ""
+}
+
+// resolveSymlinks returns path with all symlinks evaluated, or the cleaned
+// path if it cannot be resolved (for example because it does not exist).
+func resolveSymlinks(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return resolved
 }

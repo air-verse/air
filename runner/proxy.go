@@ -153,17 +153,14 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	appURL.Scheme = "http"
 	appURL.Host = fmt.Sprintf("localhost:%d", p.config.AppPort)
 
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "proxy handler: bad form", http.StatusInternalServerError)
+	// Buffer the body so every retry below can resend it: the client closes
+	// the request body after each attempt, even a failed one.
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "proxy handler: unable to read request body", http.StatusInternalServerError)
 		return
 	}
-	var body io.Reader
-	if len(r.Form) > 0 {
-		body = strings.NewReader(r.Form.Encode())
-	} else {
-		body = r.Body
-	}
-	req, err := http.NewRequest(r.Method, appURL.String(), body)
+	req, err := http.NewRequest(r.Method, appURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
 		http.Error(w, "proxy handler: unable to create request", http.StatusInternalServerError)
 		return
@@ -200,6 +197,9 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+		if req.Body, err = req.GetBody(); err != nil {
+			break
+		}
 		resp, err = p.client.Do(req.WithContext(ctx))
 	}
 	if err != nil {
