@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,14 +59,7 @@ func TestEditDuringBuildEndsOnLatestVersion(t *testing.T) {
 
 	// After air exits, nothing it started may still hold the port.
 	air.stop()
-	require.Eventually(t, func() bool {
-		l, err := net.Listen("tcp", "127.0.0.1:"+port)
-		if err != nil {
-			return false
-		}
-		_ = l.Close()
-		return true
-	}, stopTimeout, pollInterval, "port %s still in use after air exited", port)
+	requirePortFree(t, port)
 }
 
 // Changes air is configured to ignore must not trigger a build. A real edit
