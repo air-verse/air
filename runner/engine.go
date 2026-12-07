@@ -14,8 +14,14 @@ import (
 	"time"
 
 	"github.com/air-verse/air/internal/filenotify"
+	"github.com/fsnotify/fsnotify"
 	"github.com/joho/godotenv"
 )
+
+type buildEvent struct {
+	filename   string
+	discovered bool
+}
 
 // Engine ...
 type Engine struct {
@@ -29,7 +35,7 @@ type Engine struct {
 	runArgs   []string
 	running   atomic.Bool
 
-	eventCh       chan string
+	eventCh       chan buildEvent
 	ruleEventChs  []chan string
 	watcherStopCh chan bool
 	// buildRunCh serves dual purpose:
@@ -86,7 +92,7 @@ func NewEngineWithConfig(cfg *Config, debugMode bool) (*Engine, error) {
 		watcher:       watcher,
 		debugMode:     debugMode,
 		runArgs:       runArgs,
-		eventCh:       make(chan string, 1000),
+		eventCh:       make(chan buildEvent, 1000),
 		ruleEventChs:  ruleEventChs,
 		watcherStopCh: make(chan bool, 10),
 		buildRunCh:    make(chan chan struct{}, 1),
@@ -186,11 +192,25 @@ func (e *Engine) watchConfiguredDirs() error {
 }
 
 func (e *Engine) watching(root string) error {
+	return e.watchTree(root, nil)
+}
+
+func (e *Engine) watchTree(root string, onFile func(string)) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
 		// NOTE: path is absolute
 		if info != nil && !info.IsDir() {
-			if e.checkIncludeFile(path) {
-				return e.watchPath(path)
+			explicit := e.checkIncludeFile(path)
+			if explicit {
+				if err := e.watchPath(path); err != nil {
+					return err
+				}
+			}
+			if onFile != nil && info.Mode().IsRegular() {
+				parent := filepath.Dir(path)
+				inDir, _ := e.checkIncludeDir(parent)
+				if explicit || inDir || e.inRuleDir(parent) {
+					onFile(path)
+				}
 			}
 			return nil
 		}
@@ -340,38 +360,10 @@ func (e *Engine) watchPath(path string) error {
 					break
 				}
 				if isDir(ev.Name) {
-					e.watchNewDir(ev.Name, removeEvent(ev))
+					e.watchNewDir(ev)
 					break
 				}
-				// rules take precedence: a file matched by a rule runs the
-				// rule's cmd and never triggers a rebuild
-				if idx := e.matchRuleIndex(ev.Name); idx >= 0 {
-					e.watcherDebug("%s matches rule %s", e.config.rel(ev.Name), e.config.Build.Rules[idx].Name)
-					select {
-					case e.ruleEventChs[idx] <- ev.Name:
-					default:
-						// channel full means a run is already queued
-					}
-					break
-				}
-				if e.isExcludeFile(ev.Name) {
-					break
-				}
-				excludeRegex, _ := e.isExcludeRegex(ev.Name)
-				if excludeRegex {
-					break
-				}
-				if !e.isIncludeExt(ev.Name) && !e.checkIncludeFile(ev.Name) {
-					break
-				}
-				// Rewatch the file if the editor is using atomic saving.
-				if renameOrRemoveEvent(ev) {
-					if e.checkIncludeFile(ev.Name) {
-						go e.rewatchFile(ev.Name)
-					}
-				}
-				e.watcherDebug("%s has changed", e.config.rel(ev.Name))
-				e.eventCh <- ev.Name
+				e.queueFileEvent(ev.Name, renameOrRemoveEvent(ev), false)
 			case err := <-e.watcher.Errors():
 				e.watcherLog("error: %s", err.Error())
 			}
@@ -380,7 +372,38 @@ func (e *Engine) watchPath(path string) error {
 	return nil
 }
 
-func (e *Engine) watchNewDir(dir string, removeDir bool) {
+func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
+	// Rules take precedence over the main build, including for files
+	// discovered when a newly watched directory already contains them.
+	if idx := e.matchRuleIndex(filename); idx >= 0 {
+		e.watcherDebug("%s matches rule %s", e.config.rel(filename), e.config.Build.Rules[idx].Name)
+		select {
+		case e.ruleEventChs[idx] <- filename:
+		default:
+			// A run is already queued.
+		}
+		return
+	}
+	if e.isExcludeFile(filename) {
+		return
+	}
+	excludeRegex, _ := e.isExcludeRegex(filename)
+	if excludeRegex || (!e.isIncludeExt(filename) && !e.checkIncludeFile(filename)) {
+		return
+	}
+	// Rewatch an explicitly watched file after an atomic editor save.
+	if rewatch && e.checkIncludeFile(filename) {
+		go e.rewatchFile(filename)
+	}
+	e.watcherDebug("%s has changed", e.config.rel(filename))
+	select {
+	case e.eventCh <- buildEvent{filename: filename, discovered: discovered}:
+	case <-e.exitCh:
+	}
+}
+
+func (e *Engine) watchNewDir(ev fsnotify.Event) {
+	dir := ev.Name
 	if e.isTmpDir(dir) {
 		return
 	}
@@ -391,17 +414,21 @@ func (e *Engine) watchNewDir(dir string, removeDir bool) {
 		e.watcherLog("!exclude %s", e.config.rel(dir))
 		return
 	}
-	if removeDir {
+	if removeEvent(ev) {
 		if err := e.watcher.Remove(dir); err != nil {
 			e.watcherLog("failed to stop watching %s, error: %s", dir, err.Error())
 		}
 		return
 	}
-	go func(dir string) {
-		if err := e.watching(dir); err != nil {
+	go func() {
+		var onFile func(string)
+		if ev.Has(fsnotify.Create) {
+			onFile = func(path string) { e.queueFileEvent(path, false, true) }
+		}
+		if err := e.watchTree(dir, onFile); err != nil {
 			e.watcherLog("failed to watching %s, error: %s", dir, err.Error())
 		}
-	}(dir)
+	}()
 }
 
 // primeChecksum records a file's current checksum without waiting for any
@@ -448,18 +475,19 @@ func (e *Engine) start() {
 	firstRunCh <- true
 
 	for {
-		var filename string
-
 		select {
 		case <-e.exitCh:
 			e.mainDebug("exit in start")
 			return
-		case filename = <-e.eventCh:
+		case event := <-e.eventCh:
+			filename := event.filename
 			if !e.isIncludeExt(filename) && !e.checkIncludeFile(filename) {
 				continue
 			}
 			if e.config.Build.ExcludeUnchanged {
-				if !e.isModified(filename) {
+				// New files change the build input set even if watch setup
+				// already cached their contents.
+				if !e.isModified(filename) && !event.discovered {
 					e.mainLog("skipping %s because contents unchanged", e.config.rel(filename))
 					continue
 				}
