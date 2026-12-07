@@ -12,7 +12,9 @@ tmp_dir = "tmp"
 env_files = [".env"]
 
 [build]
-# Array of commands to run before each build
+# Array of commands to run before each build.
+# A change during a build kills the running pre_cmd or cmd, so keep them safe to interrupt
+# (for example, write generated files to a temp path and rename them into place).
 pre_cmd = ["echo 'hello air' > pre_cmd.txt"]
 # Just plain old shell command. You could use `make` as well.
 cmd = "go build -o ./tmp/main ."
