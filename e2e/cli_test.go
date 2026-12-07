@@ -26,3 +26,112 @@ func TestBuildFlagsWithoutConfigFile(t *testing.T) {
 	waitForBody(t, url, "v1")
 	assert.FileExists(t, filepath.Join(dir, bin))
 }
+
+func TestVersionGoesToStdout(t *testing.T) {
+	t.Parallel()
+	res := runAir(t, t.TempDir(), nil, "-v")
+	require.Equal(t, 0, res.exitCode)
+	assert.Contains(t, res.stdout, "built with Go")
+	assert.Empty(t, res.stderr)
+}
+
+// The config written by `air init` must be usable as is.
+func TestInitWritesWorkingConfig(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	res := runAir(t, dir, nil, "init")
+	require.Equal(t, 0, res.exitCode)
+	require.FileExists(t, filepath.Join(dir, ".air.toml"))
+
+	port := freePort(t)
+	startAir(t, dir, []string{"PORT=" + port})
+	waitForBody(t, "http://127.0.0.1:"+port, "v1")
+}
+
+func TestConfigFlagLoadsCustomFile(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	bin := exe("./custombin/app")
+	writeFile(t, filepath.Join(dir, "custom.toml"), `
+[build]
+  cmd = "go build -o `+bin+` ."
+  entrypoint = ["`+bin+`"]
+`)
+	port := freePort(t)
+	startAir(t, dir, []string{"PORT=" + port}, "-c", "custom.toml")
+	waitForBody(t, "http://127.0.0.1:"+port, "v1")
+	assert.FileExists(t, filepath.Join(dir, bin))
+}
+
+// A broken config must stop air with a clear error, not be silently ignored.
+func TestMalformedConfigFails(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	writeFile(t, filepath.Join(dir, ".air.toml"), "[build\n  cmd = \"go build .\"\n")
+	res := runAir(t, dir, nil)
+	assert.NotEqual(t, 0, res.exitCode)
+	assert.Contains(t, res.stderr, "failed to parse .air.toml")
+}
+
+func TestMissingConfigFileFails(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	res := runAir(t, dir, nil, "-c", "missing.toml")
+	assert.NotEqual(t, 0, res.exitCode)
+	assert.Contains(t, res.stderr, "missing.toml")
+}
+
+// air's own logs go to stderr; the app's stdout stays on stdout.
+func TestOutputStreams(t *testing.T) {
+	t.Parallel()
+	_, _, air := startHTTPApp(t)
+	air.waitForLogCount(t, "httpapp: listening", 1)
+
+	assert.Contains(t, air.stdout.String(), "httpapp: listening")
+	assert.NotContains(t, air.stdout.String(), "building...")
+	assert.Contains(t, air.stderr.String(), "building...")
+	assert.NotContains(t, air.stderr.String(), "httpapp: listening")
+}
+
+// Running in the home directory would watch far too many files.
+func TestRefusesHomeDirectory(t *testing.T) {
+	t.Parallel()
+	// Resolve symlinks: on macOS t.TempDir() lives under /var, which is a
+	// symlink to /private/var, and air compares resolved paths.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	res := runAir(t, home, []string{"HOME=" + home, "USERPROFILE=" + home})
+	assert.NotEqual(t, 0, res.exitCode)
+	assert.Contains(t, res.stderr, "refusing to run in home directory")
+}
+
+// A nested custom tmp_dir must be created and used for the default build.
+func TestCustomTmpDir(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	writeFile(t, filepath.Join(dir, ".air.toml"), "tmp_dir = \"build/out/tmp\"\n")
+	port := freePort(t)
+	startAir(t, dir, []string{"PORT=" + port})
+	waitForBody(t, "http://127.0.0.1:"+port, "v1")
+
+	assert.FileExists(t, filepath.Join(dir, "build", "out", "tmp", exe("main")))
+	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
+}
+
+// env_files are read before each build, so the app sees new values after
+// the next rebuild.
+func TestEnvFileIsLoaded(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	writeFile(t, filepath.Join(dir, ".air.toml"), "env_files = [\".env\"]\n")
+	envFile := filepath.Join(dir, ".env")
+	writeFile(t, envFile, "APP_MSG=from-env\n")
+	port := freePort(t)
+	url := "http://127.0.0.1:" + port
+	startAir(t, dir, []string{"PORT=" + port})
+	waitForBody(t, url, "from-env")
+
+	writeFile(t, envFile, "APP_MSG=from-env-2\n")
+	replaceInFile(t, filepath.Join(dir, "main.go"), `"v1"`, `"v2"`)
+	waitForBody(t, url, "from-env-2")
+}

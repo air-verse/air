@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -47,10 +48,13 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// airProcess is a running air instance with its combined output.
+// airProcess is a running air instance. out holds stdout and stderr
+// interleaved; stdout and stderr hold each stream on its own.
 type airProcess struct {
-	out  *syncBuffer
-	stop func()
+	out    *syncBuffer
+	stdout *syncBuffer
+	stderr *syncBuffer
+	stop   func()
 }
 
 // startAir starts air in dir and stops it when the test ends. On failure the
@@ -61,9 +65,9 @@ func startAir(t *testing.T, dir string, env []string, args ...string) *airProces
 	cmd := exec.CommandContext(ctx, airBin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	out := &syncBuffer{}
-	cmd.Stdout = out
-	cmd.Stderr = out
+	out, stdout, stderr := &syncBuffer{}, &syncBuffer{}, &syncBuffer{}
+	cmd.Stdout = io.MultiWriter(out, stdout)
+	cmd.Stderr = io.MultiWriter(out, stderr)
 	cmd.Cancel = func() error { return stopProcess(cmd) }
 	cmd.WaitDelay = stopTimeout
 	require.NoError(t, cmd.Start())
@@ -78,7 +82,40 @@ func startAir(t *testing.T, dir string, env []string, args ...string) *airProces
 			t.Logf("air output:\n%s", out.String())
 		}
 	})
-	return &airProcess{out: out, stop: stop}
+	return &airProcess{out: out, stdout: stdout, stderr: stderr, stop: stop}
+}
+
+// airResult is the outcome of an air command that is expected to exit.
+type airResult struct {
+	stdout   string
+	stderr   string
+	exitCode int
+}
+
+// runAir runs air to completion in dir. It fails the test if air does not
+// exit within waitTimeout, e.g. because it started watching unexpectedly.
+func runAir(t *testing.T, dir string, env []string, args ...string) airResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, airBin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Cancel = func() error { return stopProcess(cmd) }
+	cmd.WaitDelay = stopTimeout
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	require.NoError(t, ctx.Err(), "air did not exit; output:\n%s%s", stdout.String(), stderr.String())
+	res := airResult{stdout: stdout.String(), stderr: stderr.String()}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		res.exitCode = exitErr.ExitCode()
+	} else {
+		require.NoError(t, err)
+	}
+	return res
 }
 
 // logCount returns how many times substr appears in the output so far.
