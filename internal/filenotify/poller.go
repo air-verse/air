@@ -277,26 +277,18 @@ func (item *itemToWatch) checkForChanges() ([]fsnotify.Event, error) {
 		return nil, nil
 	}
 
-	leftIsIn := false
 	left, right := item.left.entries, item.right.entries
-	if len(right) > len(left) {
-		left, right = right, left
-		leftIsIn = true
-	}
-
 	var evs []fsnotify.Event
 
-	for name, fi1 := range left {
-		fi2 := right[name]
-		fil, fir := fi1, fi2
-		if leftIsIn {
-			fil, fir = fir, fil
-		}
-		op := checkChange(fil, fir)
-		if op != 0 {
+	for name, fi := range left {
+		if op := checkChange(fi, right[name]); op != 0 {
 			evs = append(evs, fsnotify.Event{Op: op, Name: filepath.Join(item.filename, name)})
 		}
-
+	}
+	for name := range right {
+		if _, exists := left[name]; !exists {
+			evs = append(evs, fsnotify.Event{Op: fsnotify.Create, Name: filepath.Join(item.filename, name)})
+		}
 	}
 
 	return evs, nil
