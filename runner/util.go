@@ -103,6 +103,17 @@ func cleanPath(path string) string {
 	return strings.TrimSuffix(strings.TrimSpace(path), "/")
 }
 
+// cleanRelPath normalizes a path entry from the config the way include_dir
+// entries are normalized, so that "./vendor" or "web//node_modules" match the
+// relative paths they are compared with. Empty entries stay empty.
+func cleanRelPath(path string) string {
+	path = cleanPath(path)
+	if path == "" {
+		return path
+	}
+	return filepath.Clean(path)
+}
+
 func isSubPath(base, target string) bool {
 	if base == "" || target == "" {
 		return false

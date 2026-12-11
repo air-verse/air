@@ -191,6 +191,9 @@ func (c *cfgBuild) normalizeRules(root string) error {
 			}
 			r.includeDirAbs = append(r.includeDirAbs, filepath.Clean(abs))
 		}
+		for j := range r.IncludeFile {
+			r.IncludeFile[j] = cleanRelPath(r.IncludeFile[j])
+		}
 		r.regexCompiled = r.regexCompiled[:0]
 		for _, expr := range r.ExcludeRegex {
 			re, err := regexp.Compile(expr)
@@ -665,7 +668,13 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	c.adjustDefaultsForTmpDir()
 	ed := c.Build.ExcludeDir
 	for i := range ed {
-		ed[i] = cleanPath(ed[i])
+		ed[i] = cleanRelPath(ed[i])
+	}
+	for i := range c.Build.ExcludeFile {
+		c.Build.ExcludeFile[i] = cleanRelPath(c.Build.ExcludeFile[i])
+	}
+	for i := range c.Build.IncludeFile {
+		c.Build.IncludeFile[i] = cleanRelPath(c.Build.IncludeFile[i])
 	}
 
 	if len(c.Build.Entrypoint) > 0 {

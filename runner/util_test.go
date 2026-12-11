@@ -684,6 +684,30 @@ func TestCheckIncludeFile(t *testing.T) {
 	assert.False(t, e.checkIncludeFile("."))
 }
 
+func TestPreprocessCleansPathEntries(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := defaultConfig()
+	cfg.Root = tmpDir
+	cfg.Build.ExcludeDir = []string{"./vendor", "web//node_modules", "assets/", ""}
+	cfg.Build.ExcludeFile = []string{"./skip.go"}
+	cfg.Build.IncludeFile = []string{"./Makefile"}
+	cfg.Build.Rules = []cfgRule{{Name: "gen", Cmd: "true", IncludeFile: []string{"./api.yaml"}}}
+	require.NoError(t, cfg.preprocess(nil))
+
+	engine, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.watcher.Close() })
+
+	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "vendor")))
+	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "web", "node_modules")))
+	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "assets")))
+	assert.False(t, engine.isExcludeDir(tmpDir), "an empty entry must not exclude the root")
+	assert.True(t, engine.isExcludeFile(filepath.Join(tmpDir, "skip.go")))
+	assert.True(t, engine.checkIncludeFile(filepath.Join(tmpDir, "Makefile")))
+	assert.Equal(t, 0, engine.matchRuleIndex(filepath.Join(tmpDir, "api.yaml")))
+}
+
 func TestIsIncludeExt(t *testing.T) {
 	e := Engine{
 		config: &Config{
