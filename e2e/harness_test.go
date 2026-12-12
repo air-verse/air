@@ -68,9 +68,8 @@ func startAir(t *testing.T, dir string, env []string, args ...string) *airProces
 	out, stdout, stderr := &syncBuffer{}, &syncBuffer{}, &syncBuffer{}
 	cmd.Stdout = io.MultiWriter(out, stdout)
 	cmd.Stderr = io.MultiWriter(out, stderr)
-	cmd.Cancel = func() error { return stopProcess(cmd) }
 	cmd.WaitDelay = stopTimeout
-	require.NoError(t, cmd.Start())
+	require.NoError(t, startProcess(t, cmd))
 
 	stop := sync.OnceFunc(func() {
 		cancel()
@@ -101,12 +100,14 @@ func runAir(t *testing.T, dir string, env []string, args ...string) airResult {
 	cmd := exec.CommandContext(ctx, airBin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Cancel = func() error { return stopProcess(cmd) }
 	cmd.WaitDelay = stopTimeout
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := startProcess(t, cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
 	require.NoError(t, ctx.Err(), "air did not exit; output:\n%s%s", stdout.String(), stderr.String())
 	res := airResult{stdout: stdout.String(), stderr: stderr.String()}
 	var exitErr *exec.ExitError
