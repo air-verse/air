@@ -516,6 +516,47 @@ func TestWithArgsSetsStartupBanner(t *testing.T) {
 	})
 }
 
+func TestWithArgsExplicitDefaultOverridesConfig(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), ".air.toml")
+	cfgContent := `
+[build]
+exclude_dir = ["node_modules"]
+send_interrupt = true
+stop_on_error = true
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+	cfg, err := readConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("readConfig returned error: %v", err)
+	}
+
+	defaultExcludeDir := defaultConfig().Build.ExcludeDir
+	fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+	args := ParseConfigFlag(fs)
+	if err := fs.Parse([]string{
+		"--build.send_interrupt", "false",
+		"--build.exclude_dir", strings.Join(defaultExcludeDir, ","),
+	}); err != nil {
+		t.Fatalf("failed to parse flags: %v", err)
+	}
+
+	cfg.withArgs(args)
+
+	if cfg.Build.SendInterrupt {
+		t.Fatal("--build.send_interrupt false should override send_interrupt = true")
+	}
+	if !reflect.DeepEqual(cfg.Build.ExcludeDir, defaultExcludeDir) {
+		t.Fatalf("exclude_dir mismatch: got %v want %v", cfg.Build.ExcludeDir, defaultExcludeDir)
+	}
+	if !cfg.Build.StopOnError {
+		t.Fatal("stop_on_error from the config file should be kept when the flag is not given")
+	}
+}
+
 func TestInitConfigForDisplayStartupBanner(t *testing.T) {
 	t.Parallel()
 
