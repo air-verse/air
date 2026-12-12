@@ -694,18 +694,20 @@ func TestPreprocessCleansPathEntries(t *testing.T) {
 	cfg.Build.IncludeFile = []string{"./Makefile"}
 	cfg.Build.Rules = []cfgRule{{Name: "gen", Cmd: "true", IncludeFile: []string{"./api.yaml"}}}
 	require.NoError(t, cfg.preprocess(nil))
+	// preprocess resolves symlinks in Root (on macOS /var -> /private/var).
+	root := cfg.Root
 
 	engine, err := NewEngineWithConfig(&cfg, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "vendor")))
-	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "web", "node_modules")))
-	assert.True(t, engine.isExcludeDir(filepath.Join(tmpDir, "assets")))
-	assert.False(t, engine.isExcludeDir(tmpDir), "an empty entry must not exclude the root")
-	assert.True(t, engine.isExcludeFile(filepath.Join(tmpDir, "skip.go")))
-	assert.True(t, engine.checkIncludeFile(filepath.Join(tmpDir, "Makefile")))
-	assert.Equal(t, 0, engine.matchRuleIndex(filepath.Join(tmpDir, "api.yaml")))
+	assert.True(t, engine.isExcludeDir(filepath.Join(root, "vendor")))
+	assert.True(t, engine.isExcludeDir(filepath.Join(root, "web", "node_modules")))
+	assert.True(t, engine.isExcludeDir(filepath.Join(root, "assets")))
+	assert.False(t, engine.isExcludeDir(root), "an empty entry must not exclude the root")
+	assert.True(t, engine.isExcludeFile(filepath.Join(root, "skip.go")))
+	assert.True(t, engine.checkIncludeFile(filepath.Join(root, "Makefile")))
+	assert.Equal(t, 0, engine.matchRuleIndex(filepath.Join(root, "api.yaml")))
 }
 
 func TestIsIncludeExt(t *testing.T) {

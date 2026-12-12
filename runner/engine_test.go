@@ -1326,7 +1326,7 @@ include_file = ["test/not_a_test.go"]
 	assert.Equal(t, []string{"test"}, engine.config.Build.ExcludeDir)
 	// add new config
 	assert.Equal(t, []string{"main.go"}, engine.config.Build.ExcludeFile)
-	assert.Equal(t, []string{"test/not_a_test.go"}, engine.config.Build.IncludeFile)
+	assert.Equal(t, []string{filepath.FromSlash("test/not_a_test.go")}, engine.config.Build.IncludeFile)
 	assert.Equal(t, "go build .", engine.config.Build.Cmd)
 }
 
