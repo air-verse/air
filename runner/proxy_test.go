@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -468,11 +469,53 @@ func TestProxy_proxyHandler_SSE(t *testing.T) {
 	assert.Equal(t, expected, string(body))
 }
 
+func TestProxy_proxyHandler_ChunkedStream(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// No Content-Length and an explicit flush make the app send this response chunked.
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		fmt.Fprint(w, "{\"id\":1}\n")
+		w.(http.Flusher).Flush()
+		<-release
+		fmt.Fprint(w, "{\"id\":2}\n")
+	}))
+	defer srv.Close()
+
+	proxy := NewProxy(&cfgProxy{
+		Enabled:   true,
+		ProxyPort: proxyPort,
+		AppPort:   getServerPort(t, srv),
+	})
+	proxySrv := httptest.NewServer(http.HandlerFunc(proxy.proxyHandler))
+	defer proxySrv.Close()
+	defer close(release)
+
+	firstLine := make(chan string, 1)
+	go func() {
+		resp, err := http.Get(proxySrv.URL + "/stream")
+		if err != nil {
+			firstLine <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		line, _ := bufio.NewReader(resp.Body).ReadString('\n')
+		firstLine <- line
+	}()
+
+	select {
+	case line := <-firstLine:
+		assert.Equal(t, "{\"id\":1}\n", line)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first chunk was not forwarded before the app finished the response")
+	}
+}
+
 func TestIsStreamingResponse(t *testing.T) {
 	tests := []struct {
-		name     string
-		headers  http.Header
-		expected bool
+		name             string
+		headers          http.Header
+		transferEncoding []string
+		expected         bool
 	}{
 		{
 			name: "SSE content type",
@@ -489,19 +532,18 @@ func TestIsStreamingResponse(t *testing.T) {
 			expected: true,
 		},
 		{
-			name: "chunked encoding",
-			headers: http.Header{
-				"Transfer-Encoding": []string{"chunked"},
-			},
-			expected: true,
+			name:             "chunked encoding",
+			headers:          http.Header{},
+			transferEncoding: []string{"chunked"},
+			expected:         true,
 		},
 		{
 			name: "both SSE and chunked",
 			headers: http.Header{
-				"Content-Type":      []string{"text/event-stream"},
-				"Transfer-Encoding": []string{"chunked"},
+				"Content-Type": []string{"text/event-stream"},
 			},
-			expected: true,
+			transferEncoding: []string{"chunked"},
+			expected:         true,
 		},
 		{
 			name: "regular JSON",
@@ -527,7 +569,8 @@ func TestIsStreamingResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := &http.Response{
-				Header: tt.headers,
+				Header:           tt.headers,
+				TransferEncoding: tt.transferEncoding,
 			}
 			result := isStreamingResponse(resp)
 			assert.Equal(t, tt.expected, result)

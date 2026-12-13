@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -347,9 +348,9 @@ func isStreamingResponse(resp *http.Response) bool {
 		return true
 	}
 
-	// Check for chunked encoding
-	transferEncoding := resp.Header.Get("Transfer-Encoding")
-	return transferEncoding == "chunked"
+	// Check for chunked encoding. http.Client moves the Transfer-Encoding header
+	// out of resp.Header into resp.TransferEncoding.
+	return slices.Contains(resp.TransferEncoding, "chunked")
 }
 
 // streamCopy copies data from src to dst, flushing after each read.
