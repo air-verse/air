@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -731,28 +732,43 @@ func (e *Engine) runCommand(command string, stopCh <-chan struct{}) error {
 	return cmd.Wait()
 }
 
+// buildOutputWaitDelay bounds how long a captured build waits for its output pipes to close after
+// the build command exits.
+const buildOutputWaitDelay = time.Second
+
+// captureBuildOutput reports whether a failed build's output is shown in the proxy, which is the
+// only consumer of the captured output.
+func (e *Engine) captureBuildOutput() bool {
+	return e.config.Proxy.Enabled && e.config.Build.StopOnError
+}
+
+// runCommandCopyOutput runs a build command and returns the tail of its output. Capturing pipes
+// the output, so the command no longer writes to the terminal directly and tools may drop colors.
+// Output is therefore only captured when it is used, otherwise "" is returned.
 func (e *Engine) runCommandCopyOutput(command string, stopCh <-chan struct{}) (string, error) {
-	// both stdout and stderr are piped to the same buffer, so ignore the second
-	// one
-	cmd, stdout, _, err := e.startCmd(command)
-	if err != nil {
+	if !e.captureBuildOutput() {
+		return "", e.runCommand(command, stopCh)
+	}
+
+	var captured tailBuffer
+	cmd := e.newCmd(command)
+	cmd.Stdout = io.MultiWriter(os.Stdout, &captured)
+	cmd.Stderr = io.MultiWriter(os.Stderr, &captured)
+	// A background process started by the command inherits the output pipes. Without a delay,
+	// Wait would block until that process exits.
+	cmd.WaitDelay = buildOutputWaitDelay
+	if err := cmd.Start(); err != nil {
 		return "", err
 	}
 	exited := e.killOnStop(cmd, stopCh)
 	defer exited()
-	defer func() {
-		stdout.Close()
-	}()
 
-	stdoutBytes, _ := io.ReadAll(stdout)
-	_, _ = io.Copy(os.Stdout, strings.NewReader(string(stdoutBytes)))
-
-	// wait for command to finish
-	err = cmd.Wait()
-	if err != nil {
-		return string(stdoutBytes), err
+	err := cmd.Wait()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The command succeeded and only a background process still held the pipes.
+		err = nil
 	}
-	return string(stdoutBytes), nil
+	return captured.String(), err
 }
 
 // run cmd option in .air.toml
