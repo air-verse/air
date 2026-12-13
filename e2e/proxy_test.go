@@ -103,6 +103,8 @@ func TestProxyLiveReloadEvents(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(events.String(), "event: build-failed")
 	}, waitTimeout, pollInterval, "no build-failed event")
+	// The event carries the compiler output so the browser overlay can show it.
+	assert.Contains(t, events.String(), "syntax error")
 }
 
 // A POST sent while the app is down must be held by the proxy and reach the

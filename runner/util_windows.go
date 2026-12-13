@@ -45,16 +45,19 @@ func killProcessTree(pid int) error {
 	return killCmd.Run()
 }
 
-func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
-	var err error
-
+// newCmd returns an unstarted PowerShell command for cmd.
+func (e *Engine) newCmd(cmd string) *exec.Cmd {
 	if !strings.Contains(cmd, ".exe") {
 		e.runnerLog("CMD will not recognize non .exe file for execution, path: %s", cmd)
 	}
 
 	// Keep PowerShell to avoid cmd.exe sound issues (#707)
 	// Use -NoProfile and -NonInteractive for better performance
-	c := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd)
+	return exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd)
+}
+
+func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
+	c := e.newCmd(cmd)
 
 	stderr, err := c.StderrPipe()
 	if err != nil {

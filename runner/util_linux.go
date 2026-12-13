@@ -60,12 +60,18 @@ func killProcessTree(pid int) error {
 	return sendSignalToProcessTree(pid, syscall.SIGKILL)
 }
 
-func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
+// newCmd returns an unstarted shell command for cmd in its own process group.
+func (e *Engine) newCmd(cmd string) *exec.Cmd {
 	c := exec.Command("/bin/sh", "-c", cmd)
 	// Set Setpgid to create a new process group (not possible when using pty)
 	c.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid: true,
 	}
+	return c
+}
+
+func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
+	c := e.newCmd(cmd)
 
 	stderr, err := c.StderrPipe()
 	if err != nil {
