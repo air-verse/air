@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -103,6 +104,17 @@ func isHiddenDirectory(path string) bool {
 
 func cleanPath(path string) string {
 	return strings.TrimSuffix(strings.TrimSpace(path), "/")
+}
+
+// cleanRelPath normalizes a path entry from the config the way include_dir
+// entries are normalized, so that "./vendor" or "web//node_modules" match the
+// relative paths they are compared with. Empty entries stay empty.
+func cleanRelPath(path string) string {
+	path = cleanPath(path)
+	if path == "" {
+		return path
+	}
+	return filepath.Clean(path)
 }
 
 func isSubPath(base, target string) bool {
@@ -417,12 +429,28 @@ type TomlInfo struct {
 	Value      *string
 	fieldValue string
 	usage      string
+	flags      *flag.FlagSet
+	name       string
 }
 
-// changed reports whether the flag value differs from the built-in default.
-// A flag supplied with its literal default is treated as not changed.
+// changed reports whether the flag value differs from the built-in default or
+// the flag was given on the command line, even with its default value.
 func (t TomlInfo) changed() bool {
-	return t.Value != nil && *t.Value != t.fieldValue
+	if t.Value == nil {
+		return false
+	}
+	if *t.Value != t.fieldValue {
+		return true
+	}
+	given := false
+	if t.flags != nil {
+		t.flags.Visit(func(f *flag.Flag) {
+			if f.Name == t.name {
+				given = true
+			}
+		})
+	}
+	return given
 }
 
 func setValue2Struct(v reflect.Value, fieldName string, value string) {

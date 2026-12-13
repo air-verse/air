@@ -40,6 +40,9 @@ func ParseConfigFlag(f *flag.FlagSet) map[string]TomlInfo {
 	c := defaultConfig()
 	m := flatConfig(c)
 	for k, v := range m {
+		v.flags = f
+		v.name = k
+		m[k] = v
 		if v.field.Type.Kind() == reflect.Slice {
 			*v.Value = v.fieldValue
 			f.Var(&appendableValue{p: v.Value}, k, v.usage)

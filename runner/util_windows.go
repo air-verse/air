@@ -24,6 +24,16 @@ func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 
 	// Single TASKKILL execution to avoid double-kill bug
 	e.mainDebug("sending TASKKILL to process tree")
+	err = killProcessTree(pid)
+
+	// Wait for process to terminate and release resources
+	_, _ = cmd.Process.Wait()
+
+	return pid, err
+}
+
+// killProcessTree force-kills pid and its descendants without waiting for them.
+func killProcessTree(pid int) error {
 	killCmd := exec.Command("TASKKILL", "/F", "/T", "/PID", strconv.Itoa(pid))
 
 	// Hide the taskkill console window
@@ -32,15 +42,10 @@ func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 		CreationFlags: windows.CREATE_NO_WINDOW,
 	}
 
-	err = killCmd.Run()
-
-	// Wait for process to terminate and release resources
-	_, _ = cmd.Process.Wait()
-
-	return pid, err
+	return killCmd.Run()
 }
 
-func (e *Engine) startCmdWithOptions(cmd string, capture bool) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
+func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
 	var err error
 
 	if !strings.Contains(cmd, ".exe") {
@@ -60,22 +65,12 @@ func (e *Engine) startCmdWithOptions(cmd string, capture bool) (*exec.Cmd, io.Re
 		return nil, nil, nil, err
 	}
 
-	if !capture {
-		c.Stdout = os.Stdout
-		c.Stderr = os.Stderr
-	}
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
 
 	err = c.Start()
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return c, stdout, stderr, err
-}
-
-func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
-	return e.startCmdWithOptions(cmd, false) // backward compatible
-}
-
-func (e *Engine) startCmdWithCapture(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
-	return e.startCmdWithOptions(cmd, true)
 }

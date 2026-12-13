@@ -123,3 +123,32 @@ func TestNewDirectoryIsWatched(t *testing.T) {
 	replaceInFile(t, msg, `"v2"`, `"v3"`)
 	waitForBody(t, url, "v3")
 }
+
+// A populated directory can arrive as one rename, with no file create event
+// for Air to receive before it starts watching that directory.
+func TestNewPopulatedDirectoryTriggersRebuild(t *testing.T) {
+	for _, excludeUnchanged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exclude_unchanged=%t", excludeUnchanged), func(t *testing.T) {
+			t.Parallel()
+			dir := copyFixture(t, "httpapp")
+			writeFile(t, filepath.Join(dir, ".air.toml"), fmt.Sprintf(`
+[build]
+  delay = 100
+  exclude_unchanged = %t
+`, excludeUnchanged))
+
+			// Stage a complete package outside the watched project, on the
+			// same filesystem, so no in-directory write can wake the watcher.
+			staged := t.TempDir()
+			writeFile(t, filepath.Join(staged, "msg.go"), "package sub\n")
+			port := freePort(t)
+			url := "http://127.0.0.1:" + port
+			air := startAir(t, dir, []string{"PORT=" + port})
+			waitForBody(t, url, "v1")
+
+			require.NoError(t, os.Rename(staged, filepath.Join(dir, "sub")))
+			air.waitForLogCount(t, "building...", 2)
+			air.waitForLogCount(t, "running...", 2)
+		})
+	}
+}

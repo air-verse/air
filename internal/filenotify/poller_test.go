@@ -108,6 +108,24 @@ func TestPollerEvent(t *testing.T) {
 	}
 }
 
+func TestPollerDetectsRenameBetweenSnapshots(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.txt")
+	newPath := filepath.Join(dir, "new.go")
+	require.NoError(t, os.WriteFile(oldPath, []byte("package example\n"), 0o600))
+
+	item, err := newItemToWatch(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(oldPath, newPath))
+
+	events, err := item.checkForChanges()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []fsnotify.Event{
+		{Name: oldPath, Op: fsnotify.Remove},
+		{Name: newPath, Op: fsnotify.Create},
+	}, events, "polling should report both paths after a rename")
+}
+
 func TestPollerClose(t *testing.T) {
 	w := NewPollingWatcher(watchWaitTime)
 	f1, err := os.CreateTemp("", "f1")

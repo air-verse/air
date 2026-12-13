@@ -1,0 +1,90 @@
+//go:build unix
+
+package runner
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestOverlappingBuildsLeaveOneRunningBin tests that overlapping builds leave exactly one bin
+// running, the newest. This is a regression test for issue #947: a superseded build could keep
+// running alongside a newer one, and both started a bin.
+func TestOverlappingBuildsLeaveOneRunningBin(t *testing.T) {
+	tmpDir := t.TempDir()
+	chdir(t, tmpDir)
+	engine, err := NewEngine("", nil, true)
+	require.NoError(t, err)
+	engine.config.Log.Silent = true
+	// Each build appends one byte to builds. The initial build finishes at once; every later build
+	// blocks until released exists. Every build fails, but still starts the bin because
+	// stop_on_error is off.
+	engine.config.Build.Cmd = `n=$(wc -c < builds 2>/dev/null || echo 0); printf x >> builds; if [ "$n" -gt 0 ]; then while [ ! -e released ]; do sleep 0.01; done; fi; false`
+	engine.config.Build.StopOnError = false
+	engine.config.Build.Delay = 1
+	engine.config.Build.Entrypoint = entrypoint{}
+	engine.config.Build.Bin = `sh -c 'echo $$ >> pids; exec sleep 60'`
+
+	builds := func() int {
+		data, _ := os.ReadFile(filepath.Join(tmpDir, "builds"))
+		return len(data)
+	}
+	started := func() []int {
+		data, _ := os.ReadFile(filepath.Join(tmpDir, "pids"))
+		var pids []int
+		for _, field := range strings.Fields(string(data)) {
+			var pid int
+			_, _ = fmt.Sscan(field, &pid)
+			pids = append(pids, pid)
+		}
+		return pids
+	}
+	alive := func() []int {
+		var pids []int
+		for _, pid := range started() {
+			if syscall.Kill(pid, 0) == nil {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
+	t.Cleanup(func() {
+		for _, pid := range alive() {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+
+	go engine.Run()
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool { return len(alive()) == 1 }, "first bin"))
+	// Start three builds, each one only after the previous one is blocked mid-build, so every
+	// build but the last is superseded while it runs.
+	for i := 1; i <= 3; i++ {
+		engine.eventCh <- buildEvent{filename: "main.go"}
+		require.NoError(t, waitForCondition(t, 5*time.Second, func() bool { return builds() == i+1 },
+			fmt.Sprintf("build %d to start", i)))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "released"), nil, 0o644))
+
+	// Only the newest build should start a bin: the first bin plus one more.
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool { return len(started()) >= 2 }, "newest bin"))
+	// buildRun holds buildMu until it has started its bin, so taking it waits for every build.
+	engine.buildMu.Lock()
+	pids := started()
+	engine.buildMu.Unlock()
+	require.Len(t, pids, 2, "superseded builds must not start a bin")
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		got := alive()
+		return len(got) == 1 && got[0] == pids[1]
+	}, "only the newest bin running"))
+
+	engine.Stop()
+	require.NoError(t, waitForEngineState(t, engine, false, 5*time.Second))
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool { return len(alive()) == 0 }, "bins stopped with the engine"))
+}
