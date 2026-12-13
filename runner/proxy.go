@@ -227,8 +227,14 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Determine if this is a streaming response
 	streaming := isStreamingResponse(resp)
 
+	// HEAD, 204 and 304 responses never carry a body, so there is no page to
+	// inject the script into even when they declare an HTML content type.
+	noBody := r.Method == http.MethodHead ||
+		resp.StatusCode == http.StatusNoContent ||
+		resp.StatusCode == http.StatusNotModified
+
 	// Handle non-HTML responses
-	if !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+	if noBody || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {

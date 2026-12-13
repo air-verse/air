@@ -394,6 +394,59 @@ func TestProxy_proxyHandler_BrotliHTML(t *testing.T) {
 	assert.Contains(t, string(responseBody), ProxyScript)
 }
 
+func TestProxy_proxyHandler_BodylessHTML(t *testing.T) {
+	tests := []struct {
+		name          string
+		method        string
+		status        int
+		encoding      string
+		contentLength string
+	}{
+		{name: "HEAD plain", method: http.MethodHead, status: http.StatusOK, contentLength: "42"},
+		{name: "HEAD gzip", method: http.MethodHead, status: http.StatusOK, encoding: "gzip", contentLength: "42"},
+		{name: "HEAD brotli", method: http.MethodHead, status: http.StatusOK, encoding: "br", contentLength: "42"},
+		{name: "204 gzip", method: http.MethodGet, status: http.StatusNoContent, encoding: "gzip"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				if tt.encoding != "" {
+					w.Header().Set("Content-Encoding", tt.encoding)
+				}
+				if tt.contentLength != "" {
+					w.Header().Set("Content-Length", tt.contentLength)
+				}
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+
+			srvPort := getServerPort(t, srv)
+			proxy := NewProxy(&cfgProxy{
+				Enabled:   true,
+				ProxyPort: proxyPort,
+				AppPort:   srvPort,
+			})
+
+			req := httptest.NewRequest(tt.method, fmt.Sprintf("http://localhost:%d/", proxyPort), nil)
+			req.Header.Set("Accept-Encoding", "gzip, br")
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, req)
+
+			resp := rec.Result()
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, tt.encoding, resp.Header.Get("Content-Encoding"))
+			assert.Equal(t, tt.contentLength, resp.Header.Get("Content-Length"))
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Empty(t, body)
+		})
+	}
+}
+
 func TestDetectContentEncoding(t *testing.T) {
 	tests := []struct {
 		name     string
