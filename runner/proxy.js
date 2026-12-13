@@ -75,7 +75,7 @@
         }
     }
 
-    function showErrorInModal(data) {
+    function createErrorModal() {
         document.body.insertAdjacentHTML(`beforeend`, `
             <style>
                 .air__modal {
@@ -91,6 +91,10 @@
                     align-items: center;
                 }
                 .air__modal-content {
+                    display: flex;
+                    flex-direction: column;
+                    box-sizing: border-box;
+                    max-height: 90vh;
                     background-color: white;
                     color: black;
                     padding: 20px;
@@ -104,9 +108,10 @@
                 }
                 .air__modal-body {
                     margin-bottom: 20px;
-                    overflow-x: auto;
+                    overflow: auto;
                 }
                 .air__modal-close {
+                    align-self: flex-start;
                     background-color: #007bff;
                     color: white;
                     border: none;
@@ -129,23 +134,28 @@
             <div class="air__modal" id="air__modal">
                 <div class="air__modal-content">
                     <div class="air__modal-header">Build Error</div>
-                    <div class="air__modal-body" id="air__modal-body"></div>
+                    <div class="air__modal-body" id="air__modal-body">
+                        <strong>Build Cmd:</strong> <pre><code id="air__modal-command"></code></pre><br>
+                        <strong>Output:</strong> <pre><code id="air__modal-output"></code></pre><br>
+                        <strong>Error:</strong> <pre><code id="air__modal-error"></code></pre>
+                    </div>
                     <button class="air__modal-close" id="air__modal-close">Close</button>
                 </div>
             </div>
         `);
         const modal = document.getElementById('air__modal');
-        const modalBody = document.getElementById('air__modal-body');
-        const modalClose = document.getElementById('air__modal-close');
-        modalBody.innerHTML = `
-            <strong>Build Cmd:</strong> <pre><code>${data.command}</code></pre><br>
-            <strong>Output:</strong> <pre><code>${data.output}</code></pre><br>
-            <strong>Error:</strong> <pre><code>${data.error}</code></pre>
-        `;
-        modal.style.display = 'flex';
-
-        modalClose.addEventListener('click', () => {
+        modal.querySelector('#air__modal-close').addEventListener('click', () => {
             modal.style.display = 'none';
         });
+        return modal;
+    }
+
+    function showErrorInModal(data) {
+        const modal = document.getElementById('air__modal') || createErrorModal();
+        modal.querySelector('#air__modal-command').textContent = data.command;
+        modal.querySelector('#air__modal-output').textContent = data.output;
+        modal.querySelector('#air__modal-error').textContent = data.error;
+        modal.style.display = 'flex';
+        modal.querySelector('#air__modal-body').scrollTop = 0;
     }
 })();
