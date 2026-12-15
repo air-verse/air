@@ -63,6 +63,65 @@ func TestWatchNewDirRoutesDiscoveredFiles(t *testing.T) {
 	require.Empty(t, e.ruleEventChs[0])
 }
 
+func TestWatchTreeHiddenRootDirectory(t *testing.T) {
+	// The project folder itself is dot-named, as in ~/.myproject.
+	root := filepath.Join(t.TempDir(), ".myproject")
+	for _, dir := range []string{
+		"pkg",
+		filepath.Join("pkg", ".cache"),
+		".git",
+		".idea",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+	}
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeExt = []string{"go"}
+
+	w := &recordingTestWatcher{}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	// The root and its normal subfolders are watched. Hidden folders below the
+	// root stay excluded, including nested ones.
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
+}
+
+// recordingTestWatcher records every path registered with Add and sends no OS
+// events.
+type recordingTestWatcher struct {
+	added []string
+}
+
+func (w *recordingTestWatcher) Events() <-chan fsnotify.Event {
+	return nil
+}
+
+func (w *recordingTestWatcher) Errors() <-chan error {
+	return nil
+}
+
+func (w *recordingTestWatcher) Add(name string) error {
+	w.added = append(w.added, name)
+	return nil
+}
+
+func (w *recordingTestWatcher) Remove(string) error {
+	return nil
+}
+
+func (w *recordingTestWatcher) Close() error {
+	return nil
+}
+
 // discoveryTestWatcher accepts registrations but sends no OS events. The test
 // injects a directory event so only discovery can enqueue the existing files.
 type discoveryTestWatcher struct{}

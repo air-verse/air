@@ -61,6 +61,40 @@ func TestEngineCacheFileChecksums(t *testing.T) {
 	assert.False(t, cached(filepath.Join(".hidden", "hidden.go")), "hidden dir content should not be cached")
 }
 
+func TestEngineCacheFileChecksumsHiddenRoot(t *testing.T) {
+	// The project folder itself is dot-named, as in ~/.myproject.
+	tmpDir := filepath.Join(t.TempDir(), ".myproject")
+
+	writeFile(t, filepath.Join(tmpDir, "main.go"), "package main\n")
+	writeFile(t, filepath.Join(tmpDir, "internal", "app.go"), "package internal\n")
+	writeFile(t, filepath.Join(tmpDir, ".git", "hook.go"), "package hook\n")
+	writeFile(t, filepath.Join(tmpDir, "internal", ".cache", "gen.go"), "package gen\n")
+
+	cfg := defaultConfig()
+	cfg.Root = tmpDir
+	cfg.Build.IncludeExt = []string{"go"}
+	require.NoError(t, cfg.preprocess(nil))
+
+	engine, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.watcher.Close() })
+
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
+
+	cached := func(rel string) bool {
+		path := filepath.Join(cfg.Root, rel)
+		checksum, err := fileChecksum(path)
+		require.NoError(t, err)
+		// updateFileChecksum reports false when the checksum is already stored.
+		return !engine.fileChecksums.updateFileChecksum(path, checksum)
+	}
+
+	assert.True(t, cached("main.go"), "file in a dot-named root should be cached")
+	assert.True(t, cached(filepath.Join("internal", "app.go")), "file in a subdir of a dot-named root should be cached")
+	assert.False(t, cached(filepath.Join(".git", "hook.go")), "hidden dir below the root should not be cached")
+	assert.False(t, cached(filepath.Join("internal", ".cache", "gen.go")), "nested hidden dir should not be cached")
+}
+
 func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	tmpDir := t.TempDir()
 

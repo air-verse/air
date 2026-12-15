@@ -221,8 +221,10 @@ func (e *Engine) watchTree(root string, onFile func(string)) error {
 			e.watcherLog("!exclude %s", e.config.rel(path))
 			return filepath.SkipDir
 		}
-		// exclude hidden directories like .git, .idea, etc.
-		if isHiddenDirectory(path) {
+		// exclude hidden directories like .git, .idea, etc. The walk root is
+		// exempt: it is the directory the user asked to watch, and its own name
+		// (e.g. ~/.myproject) says nothing about whether it should be watched.
+		if path != root && isHiddenDirectory(path) {
 			return filepath.SkipDir
 		}
 		// exclude user specified directories, except a rule's own include_dir:
@@ -260,7 +262,7 @@ func (e *Engine) cacheFileChecksums(root string) error {
 		}
 
 		if !info.Mode().IsRegular() {
-			if e.isTmpDir(path) || e.isTestDataDir(path) || isHiddenDirectory(path) || e.isExcludeDir(path) {
+			if e.isTmpDir(path) || e.isTestDataDir(path) || (path != root && isHiddenDirectory(path)) || e.isExcludeDir(path) {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
 				return filepath.SkipDir
 			}
