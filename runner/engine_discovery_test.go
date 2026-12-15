@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -93,6 +94,86 @@ func TestWatchTreeHiddenRootDirectory(t *testing.T) {
 	// The root and its normal subfolders are watched. Hidden folders below the
 	// root stay excluded, including nested ones.
 	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
+}
+
+// A rule's include_dir inside the root is registered by the root walk. Walking it again as a
+// rule target must not Add it a second time: the polling watcher rejects that and startup fails
+// with "watch exists".
+func TestWatchConfiguredDirsSkipsDirsAlreadyWatched(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		root string
+	}{
+		{name: "normal root", root: "app"},
+		{name: "dot-named root", root: ".myproject"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), tc.root)
+			for _, dir := range []string{"pkg", filepath.Join("web", "js")} {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+			}
+
+			cfg := defaultConfig()
+			cfg.Root = root
+			cfg.Build.Rules = []cfgRule{{
+				Name:       "web",
+				Cmd:        "unused",
+				IncludeDir: []string{"web"},
+			}}
+			require.NoError(t, cfg.Build.normalizeRules(root))
+
+			w := &uniqueAddTestWatcher{}
+			e := &Engine{
+				config:        &cfg,
+				logger:        newLogger(&cfg),
+				watcher:       w,
+				watcherStopCh: make(chan bool),
+			}
+			t.Cleanup(func() { close(e.watcherStopCh) })
+
+			require.NoError(t, e.watchConfiguredDirs())
+
+			// Each directory is registered exactly once, including the rule dir and its child.
+			require.ElementsMatch(t, []string{
+				root,
+				filepath.Join(root, "pkg"),
+				filepath.Join(root, "web"),
+				filepath.Join(root, "web", "js"),
+			}, w.added)
+		})
+	}
+}
+
+// uniqueAddTestWatcher records every path registered with Add and, like the polling watcher,
+// rejects a path that was already added. It sends no OS events.
+type uniqueAddTestWatcher struct {
+	added []string
+}
+
+func (w *uniqueAddTestWatcher) Events() <-chan fsnotify.Event {
+	return nil
+}
+
+func (w *uniqueAddTestWatcher) Errors() <-chan error {
+	return nil
+}
+
+func (w *uniqueAddTestWatcher) Add(name string) error {
+	for _, p := range w.added {
+		if p == name {
+			return errors.New("watch exists")
+		}
+	}
+	w.added = append(w.added, name)
+	return nil
+}
+
+func (w *uniqueAddTestWatcher) Remove(string) error {
+	return nil
+}
+
+func (w *uniqueAddTestWatcher) Close() error {
+	return nil
 }
 
 // recordingTestWatcher records every path registered with Add and sends no OS
