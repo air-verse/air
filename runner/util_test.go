@@ -195,6 +195,15 @@ func TestCopyOutput(t *testing.T) {
 	assert.Equal(t, "line1\nline2\n", out.String())
 }
 
+func TestCopyOutputLongLine(t *testing.T) {
+	long := strings.Repeat("a", 100*1024)
+	var out bytes.Buffer
+	copyOutput(&out, strings.NewReader(long+"\nnext\n"))
+	if got, want := out.String(), long+"\nnext\n"; got != want {
+		t.Fatalf("copyOutput lost output: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
 func TestWriteBuildErrorLogAppends(t *testing.T) {
 	t.Parallel()
 

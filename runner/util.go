@@ -267,10 +267,18 @@ func (e *Engine) logWithLock(f func()) {
 	e.ll.Unlock()
 }
 
+// maxOutputLine bounds how much of one output line copyOutput keeps in memory.
+const maxOutputLine = 16 * 1024 * 1024
+
 func copyOutput(dst io.Writer, src io.Reader) {
 	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxOutputLine)
 	for scanner.Scan() {
 		_, _ = dst.Write([]byte(scanner.Text() + "\n"))
+	}
+	// Never stop draining: a child blocks once its output pipe is full.
+	if scanner.Err() != nil {
+		_, _ = io.Copy(dst, src)
 	}
 }
 
