@@ -165,6 +165,10 @@ func (e *Engine) watchConfiguredDirs() error {
 	}
 
 	seen := make(map[string]struct{}, len(targets))
+	// registered holds every path the startup walks have handed to the watcher so far. A rule's
+	// include_dir usually sits inside the root, so the root walk has already registered it, and the
+	// polling watcher rejects a second Add of the same path ("watch exists").
+	registered := make(map[string]struct{})
 	for _, target := range targets {
 		if target.path == "" {
 			continue
@@ -180,7 +184,7 @@ func (e *Engine) watchConfiguredDirs() error {
 			}
 			return err
 		}
-		if err := e.watching(cleaned); err != nil {
+		if err := e.watchTreeUnique(cleaned, nil, registered); err != nil {
 			return err
 		}
 		seen[cleaned] = struct{}{}
@@ -193,12 +197,33 @@ func (e *Engine) watching(root string) error {
 }
 
 func (e *Engine) watchTree(root string, onFile func(string)) error {
+	return e.watchTreeUnique(root, onFile, nil)
+}
+
+// watchTreeUnique is watchTree for the startup walks of watchConfiguredDirs. When registered is
+// not nil it holds the paths earlier startup walks already handed to the watcher: those are not
+// added again (the polling watcher rejects a second Add of the same path), but the walk still
+// descends into them. Every path it does add is recorded in registered. watchNewDir goes through
+// watchTree, which passes nil, so directories created while air runs are handled as before.
+func (e *Engine) watchTreeUnique(root string, onFile func(string), registered map[string]struct{}) error {
+	watch := func(path string) error {
+		if _, ok := registered[path]; ok {
+			return nil
+		}
+		if err := e.watchPath(path); err != nil {
+			return err
+		}
+		if registered != nil {
+			registered[path] = struct{}{}
+		}
+		return nil
+	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
 		// NOTE: path is absolute
 		if info != nil && !info.IsDir() {
 			explicit := e.checkIncludeFile(path)
 			if explicit {
-				if err := e.watchPath(path); err != nil {
+				if err := watch(path); err != nil {
 					return err
 				}
 			}
@@ -221,8 +246,10 @@ func (e *Engine) watchTree(root string, onFile func(string)) error {
 			e.watcherLog("!exclude %s", e.config.rel(path))
 			return filepath.SkipDir
 		}
-		// exclude hidden directories like .git, .idea, etc.
-		if isHiddenDirectory(path) {
+		// exclude hidden directories like .git, .idea, etc. The walk root is
+		// exempt: it is the directory the user asked to watch, and its own name
+		// (e.g. ~/.myproject) says nothing about whether it should be watched.
+		if path != root && isHiddenDirectory(path) {
 			return filepath.SkipDir
 		}
 		// exclude user specified directories, except a rule's own include_dir:
@@ -240,7 +267,7 @@ func (e *Engine) watchTree(root string, onFile func(string)) error {
 			return filepath.SkipDir
 		}
 		if isIn {
-			return e.watchPath(path)
+			return watch(path)
 		}
 		return nil
 	})
@@ -260,7 +287,7 @@ func (e *Engine) cacheFileChecksums(root string) error {
 		}
 
 		if !info.Mode().IsRegular() {
-			if e.isTmpDir(path) || e.isTestDataDir(path) || isHiddenDirectory(path) || e.isExcludeDir(path) {
+			if e.isTmpDir(path) || e.isTestDataDir(path) || (path != root && isHiddenDirectory(path)) || e.isExcludeDir(path) {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
 				return filepath.SkipDir
 			}
