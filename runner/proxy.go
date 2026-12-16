@@ -2,12 +2,14 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	_ "embed"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/textproto"
 	"slices"
@@ -86,7 +88,7 @@ func NewProxy(cfg *cfgProxy) *Proxy {
 	p := &Proxy{
 		config: cfg,
 		server: &http.Server{
-			Addr: fmt.Sprintf(":%d", cfg.ProxyPort),
+			Addr: net.JoinHostPort(cmp.Or(cfg.Bind, defaultProxyBind), strconv.Itoa(cfg.ProxyPort)),
 		},
 		client: &http.Client{
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -99,11 +101,25 @@ func NewProxy(cfg *cfgProxy) *Proxy {
 }
 
 func (p *Proxy) Run() {
+	p.run(nil, defaultExiter{})
+}
+
+func (p *Proxy) run(onListen func(net.Addr), exit exiter) {
+	listener, err := net.Listen("tcp", p.server.Addr)
+	if err != nil {
+		log.Printf("proxy: %v", err)
+		exit.Exit(1)
+		return
+	}
 	http.HandleFunc("/", p.proxyHandler)
 	http.HandleFunc("/__air_internal/sse", p.reloadHandler)
 	http.HandleFunc("GET /__air_internal/worker.js", p.workerScriptHandler)
-	if err := p.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(p.Stop())
+	if onListen != nil {
+		onListen(listener.Addr())
+	}
+	if err := p.server.Serve(listener); err != nil && err != http.ErrServerClosed {
+		log.Printf("proxy: %v", err)
+		exit.Exit(1)
 	}
 }
 

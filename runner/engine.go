@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -485,8 +486,9 @@ func (e *Engine) isModified(filename string) bool {
 // Endless loop and never return
 func (e *Engine) start() {
 	if e.config.Proxy.Enabled {
-		go e.proxy.Run()
-		e.mainLog("Proxy server listening on http://localhost%s", e.proxy.server.Addr)
+		go e.proxy.run(func(addr net.Addr) {
+			e.mainLog("Proxy server listening on http://%s", addr)
+		}, e.exiter)
 	}
 
 	e.running.Store(true)

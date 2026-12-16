@@ -24,6 +24,12 @@ func TestFlag(t *testing.T) {
 	}
 	testCases := []testCase{
 		{
+			name:     "proxy bind address",
+			args:     []string{"--proxy.bind", "0.0.0.0"},
+			expected: "0.0.0.0",
+			key:      "proxy.bind",
+		},
+		{
 			name:     "test1",
 			args:     []string{"--build.cmd", "go build -o ./tmp/main ."},
 			expected: "go build -o ./tmp/main .",

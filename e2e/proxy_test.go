@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -29,8 +30,18 @@ type proxyApp struct {
 // [build] section.
 func startProxyApp(t *testing.T, extra string) proxyApp {
 	t.Helper()
+	return startProxyAppOn(t, extra, "")
+}
+
+func startProxyAppOn(t *testing.T, extra, bind string) proxyApp {
+	t.Helper()
 	dir := copyFixture(t, "webapp")
 	appPort, proxyPort := freePort(t), freePort(t)
+	host, bindLine := "127.0.0.1", ""
+	if bind != "" {
+		host = bind
+		bindLine = fmt.Sprintf("  bind = %q", bind)
+	}
 	writeFile(t, filepath.Join(dir, ".air.toml"), fmt.Sprintf(`
 [build]
 %s
@@ -39,16 +50,60 @@ func startProxyApp(t *testing.T, extra string) proxyApp {
   proxy_port = %s
   app_port = %s
   app_start_timeout = 30000
-`, extra, proxyPort, appPort))
+%s
+`, extra, proxyPort, appPort, bindLine))
 	air := startAir(t, dir, []string{"PORT=" + appPort})
 	p := proxyApp{
 		dir:      dir,
 		appURL:   "http://127.0.0.1:" + appPort,
-		proxyURL: "http://127.0.0.1:" + proxyPort,
+		proxyURL: "http://" + net.JoinHostPort(host, proxyPort),
 		air:      air,
 	}
 	waitForBodyContains(t, p.proxyURL+"/", "<p>v1</p>")
 	return p
+}
+
+func TestProxyDefaultsToIPv4Loopback(t *testing.T) {
+	t.Parallel()
+	p := startProxyApp(t, "")
+	assert.Contains(t, p.air.out.String(), "Proxy server listening on "+p.proxyURL)
+
+	// A wildcard listener would also accept connections on other loopback addresses.
+	port := strings.TrimPrefix(p.proxyURL, "http://127.0.0.1:")
+	for _, host := range []string{"127.0.0.2", "::1"} {
+		addr := net.JoinHostPort(host, port)
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			_ = conn.Close()
+			t.Errorf("default proxy unexpectedly accepted a connection on %s", addr)
+		}
+	}
+}
+
+func TestProxyBindFailure(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+
+	res := runAir(t, t.TempDir(), nil, "-proxy.enabled", "true", "-proxy.proxy_port", port)
+	assert.NotZero(t, res.exitCode)
+	assert.Contains(t, res.stderr, l.Addr().String())
+	assert.NotContains(t, res.stdout+res.stderr, "Proxy server listening")
+}
+
+func TestProxyExplicitIPv6Bind(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	require.NoError(t, l.Close())
+
+	p := startProxyAppOn(t, "", "::1")
+	assert.Contains(t, p.air.out.String(), "Proxy server listening on "+p.proxyURL)
 }
 
 // waitForBodyContains waits until GET url returns a body containing want.

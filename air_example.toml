@@ -120,6 +120,8 @@ keep_scroll = true
 [proxy]
 # Enable live-reloading on the browser.
 enabled = true
+# Listen on loopback by default. Use "0.0.0.0" only for trusted networks.
+bind = "127.0.0.1"
 proxy_port = 8090
 app_port = 8080
 # Timeout in milliseconds for waiting for the app to start and become available.
