@@ -26,6 +26,7 @@ const (
 	dftTOML = ".air.toml"
 	airWd   = "air_wd"
 
+	defaultProxyBind            = "127.0.0.1"
 	defaultProxyAppStartTimeout = 5000
 
 	schemaHeader = "#:schema https://json.schemastore.org/any.json"
@@ -257,10 +258,11 @@ type cfgScreen struct {
 }
 
 type cfgProxy struct {
-	Enabled         bool `toml:"enabled" usage:"Enable live-reloading on the browser"`
-	ProxyPort       int  `toml:"proxy_port" usage:"Port for proxy server"`
-	AppPort         int  `toml:"app_port" usage:"Port for your app"`
-	AppStartTimeout int  `toml:"app_start_timeout" usage:"Timeout for waiting for app to start in milliseconds (default 5000)"`
+	Enabled         bool   `toml:"enabled" usage:"Enable live-reloading on the browser"`
+	Bind            string `toml:"bind" usage:"Address for the proxy server to listen on"`
+	ProxyPort       int    `toml:"proxy_port" usage:"Port for proxy server"`
+	AppPort         int    `toml:"app_port" usage:"Port for your app"`
+	AppStartTimeout int    `toml:"app_start_timeout" usage:"Timeout for waiting for app to start in milliseconds (default 5000)"`
 }
 
 type sliceTransformer struct{}
@@ -457,6 +459,7 @@ func defaultConfigBase() Config {
 		Color:       color,
 		Log:         log,
 		Misc:        misc,
+		Proxy:       cfgProxy{Bind: defaultProxyBind},
 		Screen: cfgScreen{
 			ClearOnRebuild: false,
 			KeepScroll:     true,

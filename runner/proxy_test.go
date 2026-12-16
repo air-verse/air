@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,28 @@ func getServerPort(t *testing.T, srv *httptest.Server) int {
 	return port
 }
 
+func TestProxyBindAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bind string
+		want string
+	}{
+		{"omitted", "", "127.0.0.1:8090"},
+		{"empty", `bind = ""`, "127.0.0.1:8090"},
+		{"wildcard", `bind = "0.0.0.0"`, "0.0.0.0:8090"},
+		{"IPv6", `bind = "::1"`, "[::1]:8090"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".air.toml")
+			data := "[proxy]\nenabled = true\nproxy_port = 8090\n" + tc.bind
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+			cfg, err := readConfig(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, NewProxy(&cfg.Proxy).server.Addr)
+		})
+	}
+}
+
 func TestProxy_run(t *testing.T) {
 	_ = os.Unsetenv(airWd)
 	cfg := &cfgProxy{
@@ -66,9 +89,7 @@ func TestProxy_run(t *testing.T) {
 	if proxy.config == nil {
 		t.Fatal("config should not be nil")
 	}
-	if proxy.server.Addr == "" {
-		t.Fatal("server address should not be nil")
-	}
+	assert.Equal(t, "127.0.0.1:1111", proxy.server.Addr)
 	go func() {
 		proxy.Run()
 	}()
