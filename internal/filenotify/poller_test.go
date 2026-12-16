@@ -37,6 +37,26 @@ func TestPollerAddRemove(t *testing.T) {
 	require.NoError(t, w.Remove(f.Name()))
 }
 
+func TestPollerRemoveStopsWatch(t *testing.T) {
+	w := NewPollingWatcher(watchWaitTime)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+
+	filename := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(filename, []byte("hello"), 0o600))
+	require.NoError(t, w.Add(filename))
+	require.NoError(t, w.Remove(filename))
+
+	// A removed watch must not report later changes.
+	require.NoError(t, os.WriteFile(filename, []byte("changed"), 0o600))
+	assertEvents(t, w)
+
+	// Re-adding the same path must start a single watch, not revive the
+	// removed one alongside it.
+	require.NoError(t, w.Add(filename))
+	require.NoError(t, os.WriteFile(filename, []byte("changed again"), 0o600))
+	assertEvents(t, w, fsnotify.Event{Name: filename, Op: fsnotify.Write})
+}
+
 func TestPollerEvent(t *testing.T) {
 	for _, poll := range []bool{true, false} {
 		if !poll && !isMacOs {
