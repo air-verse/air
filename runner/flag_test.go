@@ -138,6 +138,14 @@ func TestConfigRuntimeArgs(t *testing.T) {
 			},
 		},
 		{
+			name: "negative kill delay cannot overflow into a positive wait",
+			args: []string{"--build.kill_delay=-3h"},
+			key:  "build.kill_delay",
+			check: func(t *testing.T, conf *Config) {
+				assert.Zero(t, conf.killDelay())
+			},
+		},
+		{
 			name: "sub-millisecond kill delay",
 			args: []string{"--build.kill_delay", "500us"},
 			key:  "build.kill_delay",

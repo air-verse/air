@@ -367,6 +367,8 @@ func TestStopBinTimeout(t *testing.T) {
 	}{
 		{name: "kill without interrupt", killDelay: 20 * time.Second, want: stopBinGrace},
 		{name: "interrupt without delay", sendInterrupt: true, want: stopBinGrace},
+		{name: "negative milliseconds", sendInterrupt: true, killDelay: -1, want: stopBinGrace},
+		{name: "negative duration", sendInterrupt: true, killDelay: -time.Second, want: stopBinGrace},
 		{name: "interrupt waits for kill_delay", sendInterrupt: true, killDelay: 20 * time.Second, want: 20*time.Second + stopBinGrace},
 		{name: "interrupt with millisecond kill_delay", sendInterrupt: true, killDelay: 500, want: 500*time.Millisecond + stopBinGrace},
 	}

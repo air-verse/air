@@ -60,7 +60,7 @@ stop_on_error = true
 # Send Interrupt signal before killing process (ignored on Windows; uses TASKKILL)
 send_interrupt = false
 # How long to wait for the process to exit after sending Interrupt signal before killing it
-kill_delay = 500 # milliseconds or a duration such as "1.5s"
+kill_delay = 500 # milliseconds or a duration such as "1.5s". Negative values count as zero.
 # Rerun binary or not
 rerun = false
 # Delay after each execution
