@@ -853,6 +853,10 @@ func (c *Config) rerunDelay() time.Duration {
 }
 
 func (c *Config) killDelay() time.Duration {
+	// Scaling a negative duration as milliseconds can overflow into a positive wait.
+	if c.Build.KillDelay <= 0 {
+		return 0
+	}
 	// kill_delay can be specified as an integer or duration string
 	// interpret as milliseconds if less than the value of 1 millisecond
 	if c.Build.KillDelay < time.Millisecond {

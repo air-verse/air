@@ -214,7 +214,7 @@ air --help
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
-`--build.send_interrupt` を有効にすると、`--build.kill_delay` にミリ秒数または Go の時間表記を指定できます。`1500` と `1.5s` はどちらもプロセスの終了を 1.5 秒間待ちます。
+`--build.send_interrupt` を有効にすると、`--build.kill_delay` にミリ秒数または Go の時間表記を指定できます。`1500` と `1.5s` はどちらもプロセスの終了を 1.5 秒間待ちます。負の値はゼロとして扱われます。
 
 入力値としてリストを取る引数には、アイテムを区切るためにコンマを使用します。
 
