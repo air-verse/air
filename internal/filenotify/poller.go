@@ -28,8 +28,10 @@ var (
 type filePoller struct {
 	// the duration between polls.
 	interval time.Duration
-	// watches is the list of files currently being polled, close the associated channel to stop the watch
-	watches map[string]chan struct{}
+	// watches is the list of files currently being polled; closing a watch's
+	// stop channel stops it, and its exited channel is closed once the watch
+	// goroutine has returned.
+	watches map[string]*watchHandle
 	// Will be closed when done.
 	done chan struct{}
 	// events is the channel to listen to for watch events
@@ -40,6 +42,11 @@ type filePoller struct {
 	mu sync.Mutex
 	// closed is used to specify when the poller has already closed
 	closed bool
+}
+
+type watchHandle struct {
+	stop   chan struct{}
+	exited chan struct{}
 }
 
 // Add adds a filename to the list of watches
@@ -61,15 +68,15 @@ func (w *filePoller) Add(name string) error {
 	}
 
 	if w.watches == nil {
-		w.watches = make(map[string]chan struct{})
+		w.watches = make(map[string]*watchHandle)
 	}
 	if _, exists := w.watches[name]; exists {
 		return fmt.Errorf("watch exists")
 	}
-	stop := make(chan struct{})
-	w.watches[name] = stop
+	handle := &watchHandle{stop: make(chan struct{}), exited: make(chan struct{})}
+	w.watches[name] = handle
 
-	go w.watch(item, stop)
+	go w.watch(item, handle)
 	return nil
 }
 
@@ -85,12 +92,16 @@ func (w *filePoller) remove(name string) error {
 		return errPollerClosed
 	}
 
-	stop, exists := w.watches[name]
+	handle, exists := w.watches[name]
 	if !exists {
 		return errNoSuchWatch
 	}
 	delete(w.watches, name)
-	close(stop)
+	close(handle.stop)
+	// Wait for the goroutine to exit so no event is sent after Remove
+	// returns. Blocked sends select on stop and the goroutine never
+	// takes mu, so waiting while holding mu cannot deadlock.
+	<-handle.exited
 	return nil
 }
 
@@ -117,9 +128,10 @@ func (w *filePoller) Close() error {
 	}
 	w.closed = true
 	close(w.done)
-	for name, stop := range w.watches {
-		close(stop)
+	for name, handle := range w.watches {
+		close(handle.stop)
 		delete(w.watches, name)
+		<-handle.exited
 	}
 
 	return nil
@@ -153,7 +165,9 @@ func (w *filePoller) sendErr(e error, stop <-chan struct{}) error {
 
 // watch watches item for changes until the poller is closed or the watch
 // is removed.
-func (w *filePoller) watch(item *itemToWatch, stop <-chan struct{}) {
+func (w *filePoller) watch(item *itemToWatch, handle *watchHandle) {
+	defer close(handle.exited)
+	stop := handle.stop
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 
