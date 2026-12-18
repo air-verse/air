@@ -485,6 +485,13 @@ func setValue2Struct(v reflect.Value, fieldName string, value string) {
 			}
 			field.Set(slice)
 		case reflect.Int64:
+			if field.Type() == reflect.TypeFor[time.Duration]() {
+				if d, err := time.ParseDuration(value); err == nil {
+					// killDelay treats raw values below one millisecond as a count of milliseconds.
+					field.SetInt(int64(d.Truncate(time.Millisecond)))
+					return
+				}
+			}
 			i, _ := strconv.ParseInt(value, 10, 64)
 			field.SetInt(i)
 		case reflect.Int:
