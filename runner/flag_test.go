@@ -130,6 +130,22 @@ func TestConfigRuntimeArgs(t *testing.T) {
 			},
 		},
 		{
+			name: "kill delay with units",
+			args: []string{"--build.kill_delay", "1.5s"},
+			key:  "build.kill_delay",
+			check: func(t *testing.T, conf *Config) {
+				assert.Equal(t, 1500*time.Millisecond, conf.killDelay())
+			},
+		},
+		{
+			name: "sub-millisecond kill delay",
+			args: []string{"--build.kill_delay", "500us"},
+			key:  "build.kill_delay",
+			check: func(t *testing.T, conf *Config) {
+				assert.Zero(t, conf.killDelay())
+			},
+		},
+		{
 			name: "check bool",
 			args: []string{"--build.exclude_unchanged", "true"},
 			key:  "build.exclude_unchanged",

@@ -214,6 +214,8 @@ If you want to configure the build command and run command, you can use the foll
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
+With `--build.send_interrupt` enabled, `--build.kill_delay` accepts milliseconds or a Go duration. For example, `1500` and `1.5s` both allow the process 1.5 seconds to exit.
+
 Use a comma to separate items for arguments that take a list as input:
 
 ```shell

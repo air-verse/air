@@ -214,6 +214,8 @@ air --help
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
+啟用 `--build.send_interrupt` 後，`--build.kill_delay` 可以使用毫秒數或 Go 時間長度字串。例如，`1500` 和 `1.5s` 都會給程序 1.5 秒的結束時間。
+
 對於需要輸入列表的參數，可以使用逗號將項目分隔：
 
 ```shell
