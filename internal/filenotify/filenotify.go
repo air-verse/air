@@ -9,10 +9,16 @@
 package filenotify
 
 import (
+	"errors"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
+
+// ErrWatchExists is returned by Add when the path is already being watched.
+// Callers walking a tree can treat it as success and keep descending, so
+// directories added under an already-watched root still get their own watch.
+var ErrWatchExists = errors.New("watch exists")
 
 // FileWatcher is an interface for implementing file notification watchers
 type FileWatcher interface {
