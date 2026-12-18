@@ -212,6 +212,15 @@ func (e *Engine) watchTreeUnique(root string, onFile func(string), registered ma
 			return nil
 		}
 		if err := e.watchPath(path); err != nil {
+			// Already watched (e.g. a restored include_dir whose root watch
+			// was kept): not an error, and the walk must continue past it
+			// so nested directories added meanwhile get their own watch.
+			if errors.Is(err, filenotify.ErrWatchExists) {
+				if registered != nil {
+					registered[path] = struct{}{}
+				}
+				return nil
+			}
 			return err
 		}
 		if registered != nil {
@@ -353,7 +362,9 @@ func (e *Engine) rewatchFile(name string) {
 
 func (e *Engine) watchPath(path string) error {
 	if err := e.watcher.Add(path); err != nil {
-		e.watcherLog("failed to watch %s, error: %s", path, err.Error())
+		if !errors.Is(err, filenotify.ErrWatchExists) {
+			e.watcherLog("failed to watch %s, error: %s", path, err.Error())
+		}
 		return err
 	}
 	e.watcherLog("watching %s", e.config.rel(path))
@@ -440,6 +451,13 @@ func (e *Engine) watchNewDir(ev fsnotify.Event) {
 		return
 	}
 	if removeEvent(ev) {
+		// The event may be stale: the directory was renamed away and
+		// restored before it was handled. Keep the watch then, since an
+		// external include_dir's parent is not watched and no Create event
+		// would re-add it, leaving later edits unnoticed.
+		if isDir(dir) {
+			return
+		}
 		if err := e.watcher.Remove(dir); err != nil {
 			e.watcherLog("failed to stop watching %s, error: %s", dir, err.Error())
 		}

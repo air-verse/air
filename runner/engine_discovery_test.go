@@ -1,13 +1,13 @@
 package runner
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
 
+	"github.com/air-verse/air/internal/filenotify"
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/require"
 )
@@ -144,6 +144,89 @@ func TestWatchConfiguredDirsSkipsDirsAlreadyWatched(t *testing.T) {
 	}
 }
 
+// An external include_dir renamed away and restored before its Remove event
+// is handled must stay watched: its parent is not watched, so no Create event
+// would re-add it, and later edits would never trigger a rebuild.
+func TestWatchNewDirStaleRemoveKeepsPollingWatch(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "pkg")
+	require.NoError(t, os.Mkdir(external, 0o755))
+	file := filepath.Join(external, "main.go")
+	require.NoError(t, os.WriteFile(file, []byte("package pkg\n"), 0o644))
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeExt = []string{"go"}
+
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       filenotify.NewPollingWatcher(10 * time.Millisecond),
+		eventCh:       make(chan buildEvent, 5),
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() {
+		close(e.watcherStopCh)
+		require.NoError(t, e.watcher.Close())
+	})
+	require.NoError(t, e.watchPath(external))
+
+	// The directory exists again by the time the Remove event is handled.
+	e.watchNewDir(fsnotify.Event{Name: external, Op: fsnotify.Remove})
+
+	require.NoError(t, os.WriteFile(file, []byte("package pkg\n\nvar X = 1\n"), 0o644))
+	select {
+	case event := <-e.eventCh:
+		require.Equal(t, file, event.filename)
+	case <-time.After(5 * time.Second):
+		t.Fatal("edit in restored include_dir did not queue a build event; stale Remove dropped the watch")
+	}
+}
+
+// An external include_dir restored with a new nested directory: the next
+// Create walks the tree again, but the root is already watched. The walk must
+// continue past it so the nested directory gets a watch; otherwise edits
+// under nested/ never trigger a rebuild.
+func TestWatchTreeContinuesPastAlreadyWatchedDir(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "pkg")
+	require.NoError(t, os.Mkdir(external, 0o755))
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeExt = []string{"go"}
+
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       filenotify.NewPollingWatcher(10 * time.Millisecond),
+		eventCh:       make(chan buildEvent, 5),
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() {
+		close(e.watcherStopCh)
+		require.NoError(t, e.watcher.Close())
+	})
+	require.NoError(t, e.watchPath(external))
+
+	// nested/ appears while the directory is away; the restored tree is then
+	// walked again on the next Create event.
+	nested := filepath.Join(external, "nested")
+	require.NoError(t, os.Mkdir(nested, 0o755))
+	file := filepath.Join(nested, "main.go")
+	require.NoError(t, os.WriteFile(file, []byte("package nested\n"), 0o644))
+
+	require.NoError(t, e.watchTree(external, nil))
+
+	require.NoError(t, os.WriteFile(file, []byte("package nested\n\nvar X = 1\n"), 0o644))
+	select {
+	case event := <-e.eventCh:
+		require.Equal(t, file, event.filename)
+	case <-time.After(5 * time.Second):
+		t.Fatal("edit in nested dir of restored include_dir did not queue a build event; walk stopped at already-watched root")
+	}
+}
+
 // uniqueAddTestWatcher records every path registered with Add and, like the polling watcher,
 // rejects a path that was already added. It sends no OS events.
 type uniqueAddTestWatcher struct {
@@ -161,7 +244,7 @@ func (w *uniqueAddTestWatcher) Errors() <-chan error {
 func (w *uniqueAddTestWatcher) Add(name string) error {
 	for _, p := range w.added {
 		if p == name {
-			return errors.New("watch exists")
+			return filenotify.ErrWatchExists
 		}
 	}
 	w.added = append(w.added, name)

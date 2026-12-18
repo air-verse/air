@@ -28,8 +28,10 @@ var (
 type filePoller struct {
 	// the duration between polls.
 	interval time.Duration
-	// watches is the list of files currently being polled, close the associated channel to stop the watch
-	watches map[string]struct{}
+	// watches is the list of files currently being polled; closing a watch's
+	// stop channel stops it, and its exited channel is closed once the watch
+	// goroutine has returned.
+	watches map[string]*watchHandle
 	// Will be closed when done.
 	done chan struct{}
 	// events is the channel to listen to for watch events
@@ -40,6 +42,11 @@ type filePoller struct {
 	mu sync.Mutex
 	// closed is used to specify when the poller has already closed
 	closed bool
+}
+
+type watchHandle struct {
+	stop   chan struct{}
+	exited chan struct{}
 }
 
 // Add adds a filename to the list of watches
@@ -61,14 +68,15 @@ func (w *filePoller) Add(name string) error {
 	}
 
 	if w.watches == nil {
-		w.watches = make(map[string]struct{})
+		w.watches = make(map[string]*watchHandle)
 	}
 	if _, exists := w.watches[name]; exists {
-		return fmt.Errorf("watch exists")
+		return ErrWatchExists
 	}
-	w.watches[name] = struct{}{}
+	handle := &watchHandle{stop: make(chan struct{}), exited: make(chan struct{})}
+	w.watches[name] = handle
 
-	go w.watch(item)
+	go w.watch(item, handle)
 	return nil
 }
 
@@ -84,11 +92,16 @@ func (w *filePoller) remove(name string) error {
 		return errPollerClosed
 	}
 
-	_, exists := w.watches[name]
+	handle, exists := w.watches[name]
 	if !exists {
 		return errNoSuchWatch
 	}
 	delete(w.watches, name)
+	close(handle.stop)
+	// Wait for the goroutine to exit so no event is sent after Remove
+	// returns. Blocked sends select on stop and the goroutine never
+	// takes mu, so waiting while holding mu cannot deadlock.
+	<-handle.exited
 	return nil
 }
 
@@ -115,35 +128,46 @@ func (w *filePoller) Close() error {
 	}
 	w.closed = true
 	close(w.done)
-	for name := range w.watches {
-		_ = w.remove(name)
+	for name, handle := range w.watches {
+		close(handle.stop)
+		delete(w.watches, name)
+		<-handle.exited
 	}
 
 	return nil
 }
 
-// sendEvent publishes the specified event to the events channel
-func (w *filePoller) sendEvent(e fsnotify.Event) error {
+// sendEvent publishes the specified event to the events channel. It gives
+// up if the poller is closed or the watch is removed while blocked.
+func (w *filePoller) sendEvent(e fsnotify.Event, stop <-chan struct{}) error {
 	select {
 	case w.events <- e:
 	case <-w.done:
 		return fmt.Errorf("closed")
-	}
-	return nil
-}
-
-// sendErr publishes the specified error to the errors channel
-func (w *filePoller) sendErr(e error) error {
-	select {
-	case w.errors <- e:
-	case <-w.done:
+	case <-stop:
 		return fmt.Errorf("closed")
 	}
 	return nil
 }
 
-// watch watches item for changes until done is closed.
-func (w *filePoller) watch(item *itemToWatch) {
+// sendErr publishes the specified error to the errors channel. It gives up
+// if the poller is closed or the watch is removed while blocked.
+func (w *filePoller) sendErr(e error, stop <-chan struct{}) error {
+	select {
+	case w.errors <- e:
+	case <-w.done:
+		return fmt.Errorf("closed")
+	case <-stop:
+		return fmt.Errorf("closed")
+	}
+	return nil
+}
+
+// watch watches item for changes until the poller is closed or the watch
+// is removed.
+func (w *filePoller) watch(item *itemToWatch, handle *watchHandle) {
+	defer close(handle.exited)
+	stop := handle.stop
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 
@@ -152,11 +176,13 @@ func (w *filePoller) watch(item *itemToWatch) {
 		case <-ticker.C:
 		case <-w.done:
 			return
+		case <-stop:
+			return
 		}
 
 		evs, err := item.checkForChanges()
 		if err != nil {
-			if err := w.sendErr(err); err != nil {
+			if err := w.sendErr(err, stop); err != nil {
 				return
 			}
 		}
@@ -164,7 +190,7 @@ func (w *filePoller) watch(item *itemToWatch) {
 		item.left, item.right = item.right, item.left
 
 		for _, ev := range evs {
-			if err := w.sendEvent(ev); err != nil {
+			if err := w.sendEvent(ev, stop); err != nil {
 				return
 			}
 		}

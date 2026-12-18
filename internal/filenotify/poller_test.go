@@ -37,6 +37,82 @@ func TestPollerAddRemove(t *testing.T) {
 	require.NoError(t, w.Remove(f.Name()))
 }
 
+func TestPollerRemoveStopsWatch(t *testing.T) {
+	w := NewPollingWatcher(watchWaitTime)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+
+	filename := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(filename, []byte("hello"), 0o600))
+	require.NoError(t, w.Add(filename))
+	require.NoError(t, w.Remove(filename))
+
+	// A removed watch must not report later changes.
+	require.NoError(t, os.WriteFile(filename, []byte("changed"), 0o600))
+	assertEvents(t, w)
+
+	// Re-adding the same path must start a single watch, not revive the
+	// removed one alongside it. Count Write events directly: assertEvents
+	// ignores duplicates for the same path, so it cannot catch a second
+	// goroutine reporting the same change.
+	require.NoError(t, w.Add(filename))
+	require.NoError(t, os.WriteFile(filename, []byte("changed again"), 0o600))
+	writes := 0
+	for _, ev := range collectEvents(t, w) {
+		if ev.Name == filename && ev.Op&fsnotify.Write != 0 {
+			writes++
+		}
+	}
+	require.Equal(t, 1, writes)
+}
+
+func TestPollerRemoveReturnsNoLateEvents(t *testing.T) {
+	// Removing a watch while a batch of directory changes is being sent
+	// must not deliver further events after Remove returns.
+	for range 3 {
+		w := NewPollingWatcher(watchWaitTime)
+		dir := t.TempDir()
+		var filenames []string
+		for i := range 20 {
+			filename := filepath.Join(dir, fmt.Sprintf("file%d", i))
+			require.NoError(t, os.WriteFile(filename, []byte("hello"), 0o600))
+			filenames = append(filenames, filename)
+		}
+		require.NoError(t, w.Add(dir))
+		for _, filename := range filenames {
+			require.NoError(t, os.WriteFile(filename, []byte("changed, longer"), 0o600))
+		}
+
+		// Wait for the batch to start arriving, then remove mid-batch.
+		select {
+		case <-w.Events():
+		case err := <-w.Errors():
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for first event")
+		}
+		require.NoError(t, w.Remove(dir))
+		require.Empty(t, collectEvents(t, w))
+		require.NoError(t, w.Close())
+	}
+}
+
+// collectEvents returns every event received until the watcher has been
+// quiet for twice the poll interval.
+func collectEvents(t *testing.T, w FileWatcher) []fsnotify.Event {
+	t.Helper()
+	var evs []fsnotify.Event
+	for {
+		select {
+		case ev := <-w.Events():
+			evs = append(evs, ev)
+		case err := <-w.Errors():
+			require.NoError(t, err)
+		case <-time.After(watchWaitTime * 2):
+			return evs
+		}
+	}
+}
+
 func TestPollerEvent(t *testing.T) {
 	for _, poll := range []bool{true, false} {
 		if !poll && !isMacOs {
