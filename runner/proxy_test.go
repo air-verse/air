@@ -543,6 +543,33 @@ func TestProxy_proxyHandler_SSE(t *testing.T) {
 	assert.Equal(t, expected, string(body))
 }
 
+func TestProxy_proxyHandler_StreamOutlivesAppStartTimeout(t *testing.T) {
+	const timeout = 500 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2 * timeout):
+			fmt.Fprint(w, "data: second\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	proxy := NewProxy(&cfgProxy{
+		AppPort:         getServerPort(t, srv),
+		AppStartTimeout: int(timeout.Milliseconds()),
+	})
+	rec := httptest.NewRecorder()
+	proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "data: first\n\ndata: second\n\n", rec.Body.String())
+}
+
 func TestProxy_proxyHandler_ChunkedStream(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

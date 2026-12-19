@@ -202,8 +202,14 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if timeout == 0 {
 		timeout = defaultProxyAppStartTimeout * time.Millisecond
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	// The request context also controls reads from the response body. Stop the
+	// startup timer once headers arrive, but keep client cancellation active.
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if timeout < 0 {
+		cancel()
+	}
+	startupTimer := time.AfterFunc(timeout, cancel)
 
 	var resp *http.Response
 	resp, err = p.client.Do(req.WithContext(ctx))
@@ -219,11 +225,13 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		resp, err = p.client.Do(req.WithContext(ctx))
 	}
-	if err != nil {
+	if err == nil {
+		defer resp.Body.Close()
+	}
+	if !startupTimer.Stop() || err != nil {
 		http.Error(w, "proxy handler: unable to reach app (try increasing the proxy.app_start_timeout)", http.StatusInternalServerError)
 		return
 	}
-	defer resp.Body.Close()
 
 	// Copy the headers from the proxy response except Content-Length
 	for k, vv := range resp.Header {
