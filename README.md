@@ -314,7 +314,7 @@ include_ext = ["templ"]
 cmd = "templ generate"
 ```
 
-A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
+A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
 
 When a directory is added while Air is running (for example, when you move a directory that already contains files into the project), Air checks the files already inside it using the usual watch filters and rule priority. Matching files can trigger a rule command or a rebuild without another edit. With `exclude_unchanged` enabled, an eligible newly discovered file can still trigger a rebuild even if Air has already cached its checksum.
 
