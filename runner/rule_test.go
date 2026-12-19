@@ -109,6 +109,42 @@ func TestRuleMatches(t *testing.T) {
 	assert.False(t, e.inRuleDir(filepath.Join(root, "cmd")))
 }
 
+func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeExt = []string{"html", "js"}
+	cfg.Build.ExcludeDir = []string{"web"}
+	cfg.Build.Rules = []cfgRule{{
+		Cmd:        "unused",
+		IncludeDir: []string{"web", "website"},
+		IncludeExt: []string{"js"},
+	}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+	e := &Engine{
+		config:       &cfg,
+		logger:       newLogger(&cfg),
+		eventCh:      make(chan buildEvent, 3),
+		ruleEventChs: []chan string{make(chan string, 1)},
+	}
+
+	script := filepath.Join(root, "web", "app.js")
+	e.queueFileEvent(script, false, false)
+	require.Len(t, e.ruleEventChs[0], 1)
+	require.Equal(t, script, <-e.ruleEventChs[0])
+	require.Empty(t, e.eventCh)
+
+	e.queueFileEvent(filepath.Join(root, "web", "index.html"), false, false)
+	e.queueFileEvent(filepath.Join(root, "web", "dist", "index.html"), false, true)
+	require.Empty(t, e.eventCh)
+	require.Empty(t, e.ruleEventChs[0])
+
+	page := filepath.Join(root, "website", "index.html")
+	e.queueFileEvent(page, false, false)
+	require.Len(t, e.eventCh, 1)
+	require.Equal(t, page, (<-e.eventCh).filename)
+}
+
 // TestRuleRunsCmdWithoutRebuild verifies the core behavior of issue #540: a
 // change in a rule's directory runs the rule cmd and does not rebuild the app,
 // even when that directory is listed in the main build's exclude_dir.
