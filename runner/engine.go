@@ -425,10 +425,10 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 	}
 	// A rule can watch a directory the main build would have skipped.
 	// Keep the exclusion for unmatched files, including those in subdirectories.
-	if e.inRuleDir(filepath.Dir(filename)) {
-		dir := filepath.Dir(e.config.rel(filename))
+	if dir := filepath.Dir(filename); e.inRuleDir(dir) {
+		relDir := e.config.rel(dir)
 		for _, excluded := range e.config.Build.ExcludeDir {
-			if isSubPath(excluded, dir) {
+			if isSubPath(excluded, relDir) {
 				return
 			}
 		}
