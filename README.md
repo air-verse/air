@@ -351,6 +351,8 @@ If your app is slow to boot (database connections, config loading) and you see "
 app_start_timeout = 10000
 ```
 
+The timeout ends when Air receives the response headers. Downloads and event streams can continue beyond it.
+
 ## Docker
 
 ### Using the official image
