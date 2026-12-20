@@ -901,6 +901,43 @@ func TestProxy_proxyHandler_StripsHopByHopRequestHeaders(t *testing.T) {
 	assert.Equal(t, "should reach the app", upstream.Get("X-Real-Header"))
 }
 
+func TestProxy_proxyHandler_XForwardedFor(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		prior      []string
+		want       string
+	}{
+		{name: "ipv4", remoteAddr: "192.0.2.1:1234", want: "192.0.2.1"},
+		{name: "ipv6", remoteAddr: "[::1]:1234", want: "::1"},
+		{name: "appends_to_prior", remoteAddr: "192.0.2.1:1234", prior: []string{"203.0.113.7"}, want: "203.0.113.7, 192.0.2.1"},
+		{name: "appends_to_prior_lines", remoteAddr: "192.0.2.1:1234", prior: []string{"203.0.113.7", "198.51.100.2"}, want: "203.0.113.7, 198.51.100.2, 192.0.2.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values("X-Forwarded-For")
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{
+				Enabled:   true,
+				ProxyPort: proxyPort,
+				AppPort:   getServerPort(t, srv),
+			})
+			req := httptest.NewRequest("GET", fmt.Sprintf("http://localhost:%d", proxyPort), nil)
+			req.RemoteAddr = tt.remoteAddr
+			for _, v := range tt.prior {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			proxy.proxyHandler(httptest.NewRecorder(), req)
+
+			assert.Equal(t, []string{tt.want}, got)
+		})
+	}
+}
+
 func TestProxy_proxyHandler_StripsHopByHopResponseHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Connection", "X-Custom-Hop")

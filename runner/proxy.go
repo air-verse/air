@@ -190,7 +190,16 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delHopByHopHeaders(req.Header)
-	req.Header.Set("X-Forwarded-For", r.RemoteAddr)
+	// X-Forwarded-For lists client IPs, so drop the port and keep any chain
+	// from proxies in front of air, the same way httputil.ReverseProxy does.
+	clientIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(clientIP); err == nil {
+		clientIP = host
+	}
+	if prior := req.Header.Values("X-Forwarded-For"); len(prior) > 0 {
+		clientIP = strings.Join(prior, ", ") + ", " + clientIP
+	}
+	req.Header.Set("X-Forwarded-For", clientIP)
 
 	// set the via header
 	viaHeaderValue := fmt.Sprintf("%s %s", r.Proto, r.Host)
