@@ -61,7 +61,7 @@ Air is a live-reloading command line utility for developing Go applications. Run
 
 ### Via `go install` (recommended)
 
-With go 1.25 or higher:
+With go 1.26 or higher:
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### Via `go get -tool` (project install)
 
-With go 1.25 or higher:
+With go 1.26 or higher:
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -424,8 +424,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# Choose whatever you want, version >= 1.25
-FROM golang:1.25-alpine
+# Choose whatever you want, version >= 1.26
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -485,7 +485,7 @@ Enable the proxy — see [Proxy: reload the browser automatically](#proxy-reload
 
 ## Development
 
-Please note that it requires Go 1.25+ (see `go.mod`).
+Please note that it requires Go 1.26+ (see `go.mod`).
 
 ```shell
 # Fork this project
