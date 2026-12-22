@@ -783,6 +783,9 @@ func (c *Config) adjustDefaultsForTmpDirWithOS(goos string) {
 			cmdOut = "./" + normalizedBinPath
 		}
 	}
+	if strings.ContainsAny(cmdOut, " \t") {
+		cmdOut = fmt.Sprintf(`"%s"`, cmdOut)
+	}
 	newCmd := "go build -o " + cmdOut + " ."
 
 	if c.Build.Cmd == defaultCmd {

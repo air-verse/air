@@ -1065,6 +1065,85 @@ func TestTmpDirAdjustsDefaultsWithWindowsAbsolutePath(t *testing.T) {
 	}
 }
 
+func TestTmpDirWithSpacesQuotesBuildCmd(t *testing.T) {
+	t.Parallel()
+	type testCase struct {
+		name        string
+		goos        string
+		tmpDir      string
+		cmd         string
+		bin         string
+		expectedCmd string
+		expectedBin string
+	}
+	tests := []testCase{
+		{
+			name:        "windows relative path with spaces",
+			goos:        "windows",
+			tmpDir:      "my tmp",
+			cmd:         "go build -o ./tmp/main.exe .",
+			bin:         `tmp\main.exe`,
+			expectedCmd: `go build -o "./my tmp/main.exe" .`,
+			expectedBin: `my tmp\main.exe`,
+		},
+		{
+			name:        "linux relative path with spaces",
+			goos:        "linux",
+			tmpDir:      "my tmp",
+			cmd:         "go build -o ./tmp/main .",
+			bin:         "./tmp/main",
+			expectedCmd: `go build -o "./my tmp/main" .`,
+			expectedBin: "./my tmp/main",
+		},
+	}
+
+	if runtime.GOOS == PlatformWindows {
+		tests = append(tests, testCase{
+			name:        "windows absolute path with spaces",
+			goos:        "windows",
+			tmpDir:      `C:\tmp\my build`,
+			cmd:         "go build -o ./tmp/main.exe .",
+			bin:         `tmp\main.exe`,
+			expectedCmd: `go build -o "C:/tmp/my build/main.exe" .`,
+			expectedBin: `C:\tmp\my build\main.exe`,
+		})
+	} else {
+		tests = append(tests, testCase{
+			name:        "linux absolute path with spaces",
+			goos:        "linux",
+			tmpDir:      "/tmp/my build",
+			cmd:         "go build -o ./tmp/main .",
+			bin:         "./tmp/main",
+			expectedCmd: `go build -o "/tmp/my build/main" .`,
+			expectedBin: "/tmp/my build/main",
+		})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{
+				TmpDir: tt.tmpDir,
+				Build: cfgBuild{
+					CfgBuildCommon: CfgBuildCommon{
+						Cmd: tt.cmd,
+						Bin: tt.bin,
+					},
+					ExcludeDir: []string{"assets", "tmp", "vendor", "testdata"},
+				},
+			}
+
+			cfg.adjustDefaultsForTmpDirWithOS(tt.goos)
+
+			if cfg.Build.Cmd != tt.expectedCmd {
+				t.Fatalf("expected Build.Cmd %q, got %q", tt.expectedCmd, cfg.Build.Cmd)
+			}
+			if cfg.Build.Bin != tt.expectedBin {
+				t.Fatalf("expected Build.Bin %q, got %q", tt.expectedBin, cfg.Build.Bin)
+			}
+		})
+	}
+}
+
 func TestTmpDirDoesNotOverrideExplicitExcludeDir(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == PlatformWindows {
