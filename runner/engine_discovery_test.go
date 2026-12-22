@@ -635,3 +635,62 @@ func (w notifyAddWatcher) Add(name string) error {
 	w.added <- name
 	return nil
 }
+
+func TestWatchTreeFollowSymlink(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "pkg"), 0o755))
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(shared, "nested"), 0o755))
+	require.NoError(t, os.Symlink(shared, filepath.Join(root, "shared")))
+	require.NoError(t, os.Symlink(root, filepath.Join(root, "pkg", "loop")))
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.FollowSymlink = true
+
+	w := &recordingTestWatcher{}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	require.ElementsMatch(t, []string{
+		root,
+		filepath.Join(root, "pkg"),
+		shared,
+		filepath.Join(shared, "nested"),
+	}, w.added)
+}
+
+func TestWatchTreeFollowSymlinkLoopToUnresolvedRoot(t *testing.T) {
+	realParent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(realParent, "proj", "pkg"), 0o755))
+	linkParent := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(realParent, linkParent))
+	root := filepath.Join(linkParent, "proj")
+	require.NoError(t, os.Symlink(filepath.Join(realParent, "proj"), filepath.Join(root, "pkg", "loop")))
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.FollowSymlink = true
+
+	w := &recordingTestWatcher{}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
+}
