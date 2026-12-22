@@ -3,7 +3,6 @@ module github.com/air-verse/air
 go 1.26.0
 
 require (
-	dario.cat/mergo v1.0.2
 	github.com/andybalholm/brotli v1.2.7
 	github.com/fatih/color v1.18.0
 	github.com/fsnotify/fsnotify v1.9.0

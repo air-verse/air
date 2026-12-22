@@ -1229,3 +1229,42 @@ func TestColorModeWithFullBin(t *testing.T) {
 		t.Fatal("color.NoColor should be true when mode=never and full_bin is set")
 	}
 }
+
+func TestInitConfigKeepsZeroValuesFromFile(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), ".air.toml")
+	cfgContent := `
+[build]
+delay = 0
+rerun_delay = 0
+
+[screen]
+keep_scroll = false
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+
+	cfg, _, err := initConfigWithoutPreprocess(cfgPath)
+	if err != nil {
+		t.Fatalf("initConfigWithoutPreprocess returned error: %v", err)
+	}
+
+	if cfg.Screen.KeepScroll {
+		t.Fatal("keep_scroll = false from the config file should override the default")
+	}
+	if cfg.Build.Delay != 0 {
+		t.Fatalf("delay = %d, want 0 from the config file", cfg.Build.Delay)
+	}
+	if cfg.Build.RerunDelay != 0 {
+		t.Fatalf("rerun_delay = %d, want 0 from the config file", cfg.Build.RerunDelay)
+	}
+	dft := defaultConfig()
+	if cfg.Build.Cmd != dft.Build.Cmd {
+		t.Fatalf("cmd = %q, want default %q", cfg.Build.Cmd, dft.Build.Cmd)
+	}
+	if !reflect.DeepEqual(cfg.Build.ExcludeDir, dft.Build.ExcludeDir) {
+		t.Fatalf("exclude_dir = %v, want default %v", cfg.Build.ExcludeDir, dft.Build.ExcludeDir)
+	}
+}

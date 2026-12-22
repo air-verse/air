@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"dario.cat/mergo"
 	"github.com/fatih/color"
 	"github.com/pelletier/go-toml"
 )
@@ -265,20 +264,6 @@ type cfgProxy struct {
 	AppStartTimeout int    `toml:"app_start_timeout" usage:"Timeout for waiting for app to start in milliseconds (default 5000)"`
 }
 
-type sliceTransformer struct{}
-
-func (t sliceTransformer) Transformer(typ reflect.Type) func(dst, src reflect.Value) error {
-	if typ.Kind() == reflect.Slice {
-		return func(dst, src reflect.Value) error {
-			if !src.IsZero() {
-				dst.Set(src)
-			}
-			return nil
-		}
-	}
-	return nil
-}
-
 // InitConfig initializes the configuration.
 func InitConfig(path string, cmdArgs map[string]TomlInfo) (*Config, error) {
 	ret, fromFile, err := initConfigWithoutPreprocess(path)
@@ -326,20 +311,7 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 		}
 		fromFile = true
 	}
-	config := defaultConfig()
-	// get addr
-	ret := &config
-	err = mergo.Merge(ret, cfg, func(config *mergo.Config) {
-		// mergo.Merge will overwrite the fields if it is Empty
-		// So need use this to avoid that none-zero slice will be overwritten.
-		// https://dario.cat/mergo#transformers
-		config.Transformers = sliceTransformer{}
-		config.Overwrite = true
-	})
-	if err != nil {
-		return nil, false, err
-	}
-
+	ret := cfg
 	if err = applyPlatformOverrides(ret); err != nil {
 		return nil, false, err
 	}
@@ -618,12 +590,12 @@ func readConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	cfg := new(Config)
-	if err = toml.Unmarshal(data, cfg); err != nil {
+	cfg := defaultConfig()
+	if err = toml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
 
-	return cfg, nil
+	return &cfg, nil
 }
 
 func readConfigOrDefault(path string) (*Config, error) {
