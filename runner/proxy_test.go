@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1095,6 +1096,56 @@ func TestProxy_proxyHandler_RetryResendsRequestBody(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			assert.Equal(t, []string{tt.body}, bodies)
+		})
+	}
+}
+
+func TestProxy_proxyHandler_RetryAfterDroppedConnection(t *testing.T) {
+	tests := []struct {
+		name         string
+		method       string
+		wantStatus   int
+		wantRequests int32
+	}{
+		{
+			name:         "post_is_sent_once",
+			method:       http.MethodPost,
+			wantStatus:   http.StatusInternalServerError,
+			wantRequests: 1,
+		},
+		{
+			name:         "get_is_retried",
+			method:       http.MethodGet,
+			wantStatus:   http.StatusOK,
+			wantRequests: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				// Drop the first two connections after the request was received.
+				if requests.Add(1) < 3 {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{
+				Enabled:         true,
+				ProxyPort:       proxyPort,
+				AppPort:         getServerPort(t, srv),
+				AppStartTimeout: 2000,
+			})
+
+			req := httptest.NewRequest(tt.method, fmt.Sprintf("http://localhost:%d/", proxyPort), strings.NewReader("order"))
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			assert.Equal(t, tt.wantRequests, requests.Load())
 		})
 	}
 }

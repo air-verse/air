@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -219,6 +220,11 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			err = ctx.Err()
 			break
 		}
+		if !canRetry(req.Method, err) {
+			startupTimer.Stop()
+			http.Error(w, fmt.Sprintf("proxy handler: request to app failed: %v", err), http.StatusInternalServerError)
+			return
+		}
 		time.Sleep(100 * time.Millisecond)
 		if req.Body, err = req.GetBody(); err != nil {
 			break
@@ -305,6 +311,22 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "proxy handler: unable to inject live reload script", http.StatusInternalServerError)
 			return
 		}
+	}
+}
+
+// canRetry reports whether a failed request can be sent to the app again. After
+// a dial error the app never received it. After any other error the app may have
+// already processed it, so only methods without side effects are sent again.
+func canRetry(method string, err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return true
+	default:
+		return false
 	}
 }
 
