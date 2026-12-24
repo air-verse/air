@@ -299,6 +299,11 @@ func (e *Engine) cacheFileChecksums(root string) error {
 		if !info.Mode().IsRegular() {
 			if e.isTmpDir(path) || e.isTestDataDir(path) || (path != root && isHiddenDirectory(path)) || e.isExcludeDir(path) {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
+				if !info.IsDir() {
+					// For a non-directory, such as a symlink named .env,
+					// SkipDir would skip the rest of its parent directory.
+					return nil
+				}
 				return filepath.SkipDir
 			}
 

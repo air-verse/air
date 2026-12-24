@@ -95,6 +95,44 @@ func TestEngineCacheFileChecksumsHiddenRoot(t *testing.T) {
 	assert.False(t, cached(filepath.Join("internal", ".cache", "gen.go")), "nested hidden dir should not be cached")
 }
 
+func TestEngineCacheFileChecksumsPastExcludedSymlinks(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	writeFile(t, filepath.Join(tmpDir, "main.go"), "package main\n")
+	writeFile(t, filepath.Join(tmpDir, "web", "main.go"), "package web\n")
+
+	// A symlink is not a directory, even when its name is an excluded one.
+	shared := t.TempDir()
+	for _, link := range []string{".env", filepath.Join("web", "assets")} {
+		if err := os.Symlink(shared, filepath.Join(tmpDir, link)); err != nil {
+			t.Skipf("cannot create symlink on this system: %v", err)
+		}
+	}
+
+	cfg := defaultConfig()
+	cfg.Root = tmpDir
+	cfg.Build.IncludeExt = []string{"go"}
+	cfg.Build.ExcludeDir = []string{"web/assets"}
+	require.NoError(t, cfg.preprocess(nil))
+
+	engine, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.watcher.Close() })
+
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
+
+	cached := func(rel string) bool {
+		path := filepath.Join(cfg.Root, rel)
+		checksum, err := fileChecksum(path)
+		require.NoError(t, err)
+		// updateFileChecksum reports false when the checksum is already stored.
+		return !engine.fileChecksums.updateFileChecksum(path, checksum)
+	}
+
+	assert.True(t, cached("main.go"), "file after a hidden symlink should be cached")
+	assert.True(t, cached(filepath.Join("web", "main.go")), "file next to an excluded symlink should be cached")
+}
+
 func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	tmpDir := t.TempDir()
 
