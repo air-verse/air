@@ -378,7 +378,7 @@ func fileChecksum(filename string) (checksum string, err error) {
 
 	// If the file is empty, an editor might've been in the process of rewriting the file when we read it.
 	// This can happen often if editors are configured to run format after save.
-	// Instead of calculating a new checksum, we'll assume the file was unchanged, but return an error to force a rebuild anyway.
+	// Instead of calculating a checksum, return an error to force a rebuild.
 	if len(contents) == 0 {
 		return "", errEmptyFile
 	}
@@ -420,6 +420,13 @@ func (a *checksumMap) updateFileChecksum(filename, newChecksum string) (ok bool)
 		return true
 	}
 	return false
+}
+
+// forget removes the checksum stored for the filename.
+func (a *checksumMap) forget(filename string) {
+	a.l.Lock()
+	defer a.l.Unlock()
+	delete(a.m, filename)
 }
 
 // TomlInfo is a struct for toml config file

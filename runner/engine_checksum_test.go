@@ -149,3 +149,55 @@ func TestEngineIsExcludeFile(t *testing.T) {
 	assert.False(t, engine.isExcludeFile(filepath.Join(cfg.Root, "main.go")))
 	assert.False(t, engine.isExcludeFile(filepath.Join(cfg.Root, "docs", "nested", "readme.md")))
 }
+
+func TestEngineIsModifiedRestoredFile(t *testing.T) {
+	for name, remove := range map[string]func(string) error{
+		"deleted": os.Remove,
+		"emptied": func(path string) error { return os.Truncate(path, 0) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			cfg := defaultConfig()
+			cfg.Root = tmpDir
+			require.NoError(t, cfg.preprocess(nil))
+			engine, err := NewEngineWithConfig(&cfg, false)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = engine.watcher.Close() })
+
+			path := filepath.Join(cfg.Root, "main.go")
+			writeFile(t, path, "package main\n")
+			engine.primeChecksum(path)
+			require.False(t, engine.isModified(path))
+
+			require.NoError(t, remove(path))
+			require.True(t, engine.isModified(path))
+
+			writeFile(t, path, "package main\n")
+			assert.True(t, engine.isModified(path), "restoring the file must count as a change")
+			assert.False(t, engine.isModified(path))
+		})
+	}
+}
+
+func TestEngineFlushEventsStoresChecksums(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = tmpDir
+	cfg.Build.ExcludeUnchanged = true
+	require.NoError(t, cfg.preprocess(nil))
+	engine, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.watcher.Close() })
+
+	path := filepath.Join(cfg.Root, "main.go")
+	writeFile(t, path, "package main\n")
+	engine.primeChecksum(path)
+
+	writeFile(t, path, "package main // v2\n")
+	engine.eventCh <- buildEvent{filename: path}
+	engine.flushEvents()
+	assert.False(t, engine.isModified(path), "the flushed change is part of the next build")
+
+	writeFile(t, path, "package main\n")
+	assert.True(t, engine.isModified(path), "reverting a flushed change must count as a change")
+}
