@@ -614,6 +614,34 @@ func formatPath(path string) string {
 	return quotedPath
 }
 
+// quoteShellArg quotes a single entrypoint argument for the shell used by
+// startCmd so it reaches the program verbatim, without word splitting or
+// variable expansion.
+func quoteShellArg(arg string) string {
+	return quoteShellArgForOS(arg, runtime.GOOS)
+}
+
+func quoteShellArgForOS(arg, goos string) string {
+	if goos == PlatformWindows {
+		return "'" + strings.ReplaceAll(arg, "'", "''") + "'"
+	}
+
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+// entrypointCommand builds the shell command for a resolved entrypoint binary
+// and its arguments.
+func entrypointCommand(bin string, args ...string) string {
+	var b strings.Builder
+	b.WriteString(formatPath(bin))
+	for _, arg := range args {
+		b.WriteByte(' ')
+		b.WriteString(quoteShellArg(arg))
+	}
+
+	return b.String()
+}
+
 // isDangerousRoot checks if the given path is a dangerous root directory
 // that could cause excessive file watching (home dir, root dir, etc.)
 // Returns true and a description if the path is dangerous.

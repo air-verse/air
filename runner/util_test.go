@@ -1366,3 +1366,34 @@ func TestTailBuffer(t *testing.T) {
 		assert.LessOrEqual(t, len(buf.String()), maxCapturedOutputSize)
 	})
 }
+
+func TestQuoteShellArg(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		arg     string
+		posix   string
+		windows string
+	}{
+		{name: "plain", arg: "plain", posix: `'plain'`, windows: `'plain'`},
+		{name: "space", arg: "hello world", posix: `'hello world'`, windows: `'hello world'`},
+		{name: "variable", arg: "$HOME", posix: `'$HOME'`, windows: `'$HOME'`},
+		{name: "single quote", arg: "it's", posix: `'it'\''s'`, windows: `'it''s'`},
+		{name: "empty", arg: "", posix: `''`, windows: `''`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.posix, quoteShellArgForOS(tt.arg, "linux"))
+			assert.Equal(t, tt.windows, quoteShellArgForOS(tt.arg, PlatformWindows))
+		})
+	}
+}
+
+func TestEntrypointCommandQuotesArguments(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("formatPath differs on Windows")
+	}
+
+	got := entrypointCommand("/tmp/my app/main", "--name", "hello world", "$HOME", "it's")
+	assert.Equal(t, `"/tmp/my app/main" '--name' 'hello world' '$HOME' 'it'\''s'`, got)
+}

@@ -1852,3 +1852,34 @@ TEST_GLOBAL_VAR=still_overridden
 	assert.Equal(t, "final_value", os.Getenv("TEST_VAR1"), "TEST_VAR1 should be final")
 	assert.Equal(t, originalValue, os.Getenv("TEST_GLOBAL_VAR"), "TEST_GLOBAL_VAR should be restored to original value")
 }
+
+func TestRunBinPassesEntrypointArgumentsVerbatim(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("uses POSIX shell script")
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args.txt")
+	script := filepath.Join(dir, "dump args.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$AIR_ARGS_OUT\"\nsleep 30\n"), 0o755))
+	t.Setenv("AIR_ARGS_OUT", out)
+
+	cfg := defaultConfig()
+	cfg.Root = dir
+	cfg.Log.Silent = true
+	cfg.Build.Entrypoint = entrypoint{script, "hello world", "$HOME", "it's"}
+	cfg.Build.ArgsBin = []string{"from args_bin", "plain"}
+
+	e, err := NewEngineWithConfig(&cfg, true)
+	require.NoError(t, err)
+	require.NoError(t, e.runBin())
+	defer e.stopBin()
+
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(out)
+		return statErr == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "hello world\n$HOME\nit's\nfrom args_bin\nplain\n", string(data))
+}
