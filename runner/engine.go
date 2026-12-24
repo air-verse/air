@@ -933,6 +933,9 @@ func (e *Engine) runBin() error {
 	startBin := func() (*exec.Cmd, chan struct{}, bool) {
 		formattedBin := formatPath(e.config.runnerBin())
 		command := strings.Join(append([]string{formattedBin}, e.runArgs...), " ")
+		if len(e.config.Build.Entrypoint) > 0 && len(e.config.Build.FullBin) == 0 {
+			command = entrypointCommand(e.config.runnerBin(), e.runArgs...)
+		}
 		cmd, stdout, stderr, err := e.startCmd(command)
 		if err != nil {
 			e.mainLog("failed to start %s, error: %s", e.config.rel(e.config.binPath()), err.Error())
