@@ -342,9 +342,10 @@ func adaptToVariousPlatforms(c *Config) {
 		extName := ".exe"
 		originBin := c.Build.Bin
 
-		if 0 < len(c.Build.FullBin) {
-
-			if !strings.HasSuffix(c.Build.FullBin, extName) {
+		// Add .exe to the program, but not to an argument that follows it
+		fields := strings.Fields(c.Build.FullBin)
+		if len(fields) > 0 && !strings.Contains(strings.ToLower(c.Build.FullBin), extName) {
+			if last := fields[len(fields)-1]; last != "." && !strings.HasPrefix(last, "-") {
 				c.Build.FullBin += extName
 			}
 		}
