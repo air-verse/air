@@ -877,7 +877,9 @@ func (e *Engine) runBin() error {
 	// killFunc returns a chan of chan of int that should be used to shutdown the bin currently being run
 	// The chan int that is passed in will be used to signal completion of the shutdown
 	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
-		shutdown := make(chan chan int)
+		// Buffered: stopBin sends while it holds the lock that the processExit case below needs, so
+		// an unbuffered send would deadlock when the bin exits at that moment.
+		shutdown := make(chan chan int, 1)
 		var closer chan int
 
 		go func() {
