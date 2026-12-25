@@ -247,6 +247,34 @@ func TestProxy_injectLiveReload(t *testing.T) {
 			},
 			expect: fmt.Sprintf(`<body><h1>test</h1><script>%s</script></body>`, ProxyScript),
 		},
+		{
+			name: "when_uppercase_body_tag_should_be_injected",
+			given: &http.Response{
+				Proto:      "HTTP/1.1",
+				ProtoMajor: 1,
+				ProtoMinor: 1,
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					"Content-Type": []string{"text/html"},
+				},
+				Body: io.NopCloser(strings.NewReader(`<BODY><h1>test</h1></BODY>`)),
+			},
+			expect: fmt.Sprintf(`<BODY><h1>test</h1><script>%s</script></BODY>`, ProxyScript),
+		},
+		{
+			name: "when_body_tag_has_whitespace_should_be_injected",
+			given: &http.Response{
+				Proto:      "HTTP/1.1",
+				ProtoMajor: 1,
+				ProtoMinor: 1,
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					"Content-Type": []string{"text/html"},
+				},
+				Body: io.NopCloser(strings.NewReader("<body><h1>test</h1></body\n>")),
+			},
+			expect: fmt.Sprintf("<body><h1>test</h1><script>%s</script></body\n>", ProxyScript),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
