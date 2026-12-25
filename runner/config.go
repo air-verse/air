@@ -898,6 +898,20 @@ func (c *Config) runnerBin() string {
 	return c.Build.Bin
 }
 
+// runnerCommandBin returns runnerBin ready to start the shell command line.
+// full_bin is already a command line that may set environment variables and
+// pass arguments, so it is quoted only when it names a single file, such as
+// an absolute path with spaces.
+func (c *Config) runnerCommandBin() string {
+	bin := c.runnerBin()
+	if len(c.Build.FullBin) > 0 {
+		if info, err := os.Stat(bin); err != nil || info.IsDir() {
+			return bin
+		}
+	}
+	return formatPath(bin)
+}
+
 func (c *Config) tmpPath() string {
 	return joinPath(c.Root, c.TmpDir)
 }

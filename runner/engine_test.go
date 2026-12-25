@@ -1852,3 +1852,36 @@ TEST_GLOBAL_VAR=still_overridden
 	assert.Equal(t, "final_value", os.Getenv("TEST_VAR1"), "TEST_VAR1 should be final")
 	assert.Equal(t, originalValue, os.Getenv("TEST_GLOBAL_VAR"), "TEST_GLOBAL_VAR should be restored to original value")
 }
+
+func TestRunBinRunsFullBinAsCommandLine(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("uses a POSIX shell script and /usr/bin/env")
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.txt")
+	script := filepath.Join(dir, "app.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$AIR_GREETING\" \"$*\" > \"$AIR_OUT\"\nsleep 30\n"), 0o755))
+	t.Setenv("AIR_OUT", out)
+
+	cfg := defaultConfig()
+	cfg.Root = dir
+	cfg.Log.Silent = true
+	// An absolute command that sets a variable and passes an argument, like
+	// full_bin = "/usr/bin/env APP_ENV=dev ./tmp/main".
+	cfg.Build.FullBin = "/usr/bin/env AIR_GREETING=hello " + script + " serve"
+	require.NoError(t, cfg.preprocess(nil))
+
+	e, err := NewEngineWithConfig(&cfg, true)
+	require.NoError(t, err)
+	require.NoError(t, e.runBin())
+	defer e.stopBin()
+
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(out)
+		return statErr == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "hello serve\n", string(data))
+}
