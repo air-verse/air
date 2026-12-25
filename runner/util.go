@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -458,6 +459,42 @@ func (t TomlInfo) changed() bool {
 		})
 	}
 	return given
+}
+
+// validateArgs rejects flag values that cannot be parsed as the type of the
+// config field they override. Flags are registered as strings, so without
+// this a typo such as --build.delay abc silently becomes 0 instead of an
+// error, the way the standard flag package reports a bad typed value.
+func validateArgs(args map[string]TomlInfo) error {
+	names := make([]string, 0, len(args))
+	for name := range args {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		info := args[name]
+		if !info.changed() {
+			continue
+		}
+		value := *info.Value
+		var err error
+		switch {
+		case info.field.Type == reflect.TypeFor[time.Duration]():
+			if _, err = time.ParseDuration(value); err != nil {
+				// a bare number is a millisecond count, see killDelay
+				_, err = strconv.ParseInt(value, 10, 64)
+			}
+		case info.field.Type.Kind() == reflect.Int:
+			_, err = strconv.Atoi(value)
+		case info.field.Type.Kind() == reflect.Bool:
+			_, err = strconv.ParseBool(value)
+		}
+		if err != nil {
+			return fmt.Errorf("invalid value %q for flag --%s: %w", value, name, err)
+		}
+	}
+	return nil
 }
 
 func setValue2Struct(v reflect.Value, fieldName string, value string) {
