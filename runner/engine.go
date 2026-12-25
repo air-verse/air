@@ -931,7 +931,7 @@ func (e *Engine) runBin() error {
 	// startBin starts the bin and registers its killFunc before returning, so a stopBin that follows
 	// runBin always finds the bin to stop.
 	startBin := func() (*exec.Cmd, chan struct{}, bool) {
-		formattedBin := formatPath(e.config.runnerBin())
+		formattedBin := e.config.runnerCommandBin()
 		command := strings.Join(append([]string{formattedBin}, e.runArgs...), " ")
 		cmd, stdout, stderr, err := e.startCmd(command)
 		if err != nil {
