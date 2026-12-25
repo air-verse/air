@@ -66,3 +66,19 @@ func TestInitConfigRejectsInvalidFlagValue(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--build.delay")
 }
+
+func TestInitConfigForDisplayRejectsInvalidFlagValue(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), ".air.toml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("[build]\ndelay = 500\n"), 0o644))
+
+	fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+	cmdArgs := ParseConfigFlag(fs)
+	require.NoError(t, fs.Parse([]string{"--build.delay", "abc"}))
+
+	_, err := InitConfigForDisplay(cfgPath, cmdArgs)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--build.delay")
+	assert.Contains(t, err.Error(), "abc")
+}
