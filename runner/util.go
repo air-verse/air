@@ -117,6 +117,19 @@ func cleanRelPath(path string) string {
 	return filepath.Clean(path)
 }
 
+// normalizeIncludeExts strips surrounding space and one leading dot from
+// include_ext entries in place, so ".go" matches the same files as "go".
+// The "*" wildcard is left alone.
+func normalizeIncludeExts(exts []string) {
+	for i, ext := range exts {
+		ext = strings.TrimSpace(ext)
+		if trimmed := strings.TrimPrefix(ext, "."); trimmed != extWildcard {
+			ext = trimmed
+		}
+		exts[i] = ext
+	}
+}
+
 func isSubPath(base, target string) bool {
 	if base == "" || target == "" {
 		return false

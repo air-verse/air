@@ -195,6 +195,7 @@ func (c *cfgBuild) normalizeRules(root string) error {
 		for j := range r.IncludeFile {
 			r.IncludeFile[j] = cleanRelPath(r.IncludeFile[j])
 		}
+		normalizeIncludeExts(r.IncludeExt)
 		r.regexCompiled = r.regexCompiled[:0]
 		for _, expr := range r.ExcludeRegex {
 			re, err := regexp.Compile(expr)
@@ -679,6 +680,7 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	for i := range c.Build.IncludeFile {
 		c.Build.IncludeFile[i] = cleanRelPath(c.Build.IncludeFile[i])
 	}
+	normalizeIncludeExts(c.Build.IncludeExt)
 
 	if len(c.Build.Entrypoint) > 0 {
 		entry := c.Build.Entrypoint.binary()
