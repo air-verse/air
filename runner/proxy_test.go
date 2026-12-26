@@ -415,6 +415,56 @@ func TestProxy_proxyHandler_BrotliHTML(t *testing.T) {
 	assert.Contains(t, string(responseBody), ProxyScript)
 }
 
+func TestProxy_proxyHandler_HTMLContentDisposition(t *testing.T) {
+	const page = "<html><body>Report</body></html>"
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	_, err := io.WriteString(gz, page)
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+
+	for _, tt := range []struct {
+		name        string
+		disposition string
+		encoding    string
+		body        string
+		inject      bool
+	}{
+		{name: "download", disposition: `attachment; filename="report.html"`, body: page},
+		{name: "gzip download", disposition: "Attachment", encoding: "gzip", body: compressed.String()},
+		{name: "inline", disposition: `inline; filename="attachment.html"`, body: page, inject: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Content-Disposition", tt.disposition)
+				if tt.encoding != "" {
+					w.Header().Set("Content-Encoding", tt.encoding)
+				}
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip, br")
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, tt.disposition, rec.Header().Get("Content-Disposition"))
+			assert.Equal(t, tt.encoding, rec.Header().Get("Content-Encoding"))
+			if tt.inject {
+				assert.Contains(t, rec.Body.String(), ProxyScript)
+				return
+			}
+			assert.Equal(t, strconv.Itoa(len(tt.body)), rec.Header().Get("Content-Length"))
+			require.Equal(t, len(tt.body), rec.Body.Len())
+			assert.Equal(t, tt.body, rec.Body.String())
+		})
+	}
+}
+
 func TestProxy_proxyHandler_BodylessHTML(t *testing.T) {
 	tests := []struct {
 		name          string

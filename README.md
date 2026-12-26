@@ -334,7 +334,7 @@ proxy_port = 8090
 app_port = 8080
 ```
 
-Start `air` as usual and open `http://127.0.0.1:8090` instead of your app's own port. Requests are forwarded to `app_port`, and Air injects a tiny script before the `</body>` tag of every HTML response; when a rebuild finishes, the script reloads the page.
+Start `air` as usual and open `http://127.0.0.1:8090` instead of your app's own port. Requests are forwarded to `app_port`, and Air injects a tiny script before the `</body>` tag of HTML pages. When a rebuild finishes, the script reloads the page. Air forwards HTML downloads marked with `Content-Disposition: attachment` unchanged.
 
 The proxy now listens only on `127.0.0.1` by default. If you relied on the previous behavior for Docker port publishing or LAN access, set `bind = "0.0.0.0"` or pass `-proxy.bind 0.0.0.0` to listen on all IPv4 interfaces. Restrict access to trusted clients. Anyone who can reach the proxy can send requests to your app and receive live-reload events, including build errors when `build.stop_on_error = true`.
 
