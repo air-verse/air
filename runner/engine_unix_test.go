@@ -14,6 +14,56 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestStopBinCancelsPendingRerun tests that a bin stopped during rerun_delay is not started again.
+// It used to keep running next to the bin of the next build.
+func TestStopBinCancelsPendingRerun(t *testing.T) {
+	tests := []struct {
+		name    string
+		stopBin func(engine *Engine)
+	}{
+		{"during the delay", (*Engine).stopBin},
+		{"when the delay ends", func(engine *Engine) {
+			// Hold the lock until the delay is over, so that the rerun has to wait behind stopBin.
+			engine.mu.Lock()
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				engine.stopBin()
+			}()
+			time.Sleep(engine.config.rerunDelay() + 200*time.Millisecond)
+			engine.mu.Unlock()
+			<-stopped
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			chdir(t, tmpDir)
+			engine, err := NewEngine("", nil, true)
+			require.NoError(t, err)
+			engine.config.Log.Silent = true
+			engine.config.Build.Entrypoint = entrypoint{}
+			engine.config.Build.Bin = `sh -c 'echo x >> runs'`
+			engine.config.Build.Rerun = true
+			engine.config.Build.RerunDelay = 500
+
+			runs := func() int {
+				data, _ := os.ReadFile(filepath.Join(tmpDir, "runs"))
+				return len(strings.Fields(string(data)))
+			}
+			require.NoError(t, engine.runBin())
+			require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+				exited := false
+				engine.withLock(func() { exited = engine.binStopCh == nil })
+				return exited && runs() == 1
+			}, "bin to exit"))
+
+			tt.stopBin(engine)
+			require.Never(t, func() bool { return runs() > 1 }, time.Second, 50*time.Millisecond)
+		})
+	}
+}
+
 // TestOverlappingBuildsLeaveOneRunningBin tests that overlapping builds leave exactly one bin
 // running, the newest. This is a regression test for issue #947: a superseded build could keep
 // running alongside a newer one, and both started a bin.

@@ -49,6 +49,9 @@ type Engine struct {
 	// Type chan<- chan int indicates it's a send-only channel that transmits another channel(chan int)
 	binStopCh chan<- chan int
 	exitCh    chan bool
+	// rerunStopCh belongs to the newest runBin. stopBin closes it, so that a bin waiting for
+	// rerun_delay is not started again.
+	rerunStopCh chan struct{}
 
 	mu            sync.RWMutex
 	watchers      uint
@@ -876,7 +879,7 @@ func (e *Engine) runPostCmd() error {
 func (e *Engine) runBin() error {
 	// killFunc returns a chan of chan of int that should be used to shutdown the bin currently being run
 	// The chan int that is passed in will be used to signal completion of the shutdown
-	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
+	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, processExit <-chan struct{}) chan<- chan int {
 		shutdown := make(chan chan int)
 		var closer chan int
 
@@ -891,7 +894,6 @@ func (e *Engine) runBin() error {
 				// stopBin has been called from start or cleanup
 				// defer the signalling of shutdown completion before attempting to kill further down
 				defer close(closer)
-				defer close(killCh)
 			case <-processExit:
 				// the process is exited, return
 				e.withLock(func() {
@@ -926,11 +928,22 @@ func (e *Engine) runBin() error {
 
 	e.runnerLog("running...")
 
-	// control killFunc should be kill or not
-	killCh := make(chan struct{})
+	rerunStopCh := make(chan struct{})
+	e.withLock(func() {
+		e.rerunStopCh = rerunStopCh
+	})
 	// startBin starts the bin and registers its killFunc before returning, so a stopBin that follows
 	// runBin always finds the bin to stop.
 	startBin := func() (*exec.Cmd, chan struct{}, bool) {
+		// Hold the lock from the check to the registration, so stopBin cannot run in between.
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		select {
+		case <-rerunStopCh:
+			return nil, nil, false
+		default:
+		}
+
 		formattedBin := formatPath(e.config.runnerBin())
 		command := strings.Join(append([]string{formattedBin}, e.runArgs...), " ")
 		cmd, stdout, stderr, err := e.startCmd(command)
@@ -942,9 +955,7 @@ func (e *Engine) runBin() error {
 		processExit := make(chan struct{})
 		e.mainDebug("running process pid %v", cmd.Process.Pid)
 
-		e.withLock(func() {
-			e.binStopCh = killFunc(cmd, stdout, stderr, killCh, processExit)
-		})
+		e.binStopCh = killFunc(cmd, stdout, stderr, processExit)
 
 		go copyOutput(os.Stdout, stdout)
 		go copyOutput(os.Stderr, stderr)
@@ -986,12 +997,10 @@ func (e *Engine) runBin() error {
 			if !e.config.Build.Rerun {
 				return
 			}
-			time.Sleep(e.config.rerunDelay())
-
 			select {
-			case <-killCh:
+			case <-rerunStopCh:
 				return
-			default:
+			case <-time.After(e.config.rerunDelay()):
 			}
 			if cmd, processExit, ok = startBin(); !ok {
 				return
@@ -1010,6 +1019,10 @@ func (e *Engine) stopBin() {
 	exitCode := make(chan int)
 
 	e.withLock(func() {
+		if e.rerunStopCh != nil {
+			close(e.rerunStopCh)
+			e.rerunStopCh = nil
+		}
 		if e.binStopCh != nil {
 			e.mainDebug("sending shutdown command to killfunc")
 			e.binStopCh <- exitCode
