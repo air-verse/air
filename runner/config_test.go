@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fatih/color"
+	"github.com/stretchr/testify/assert"
 )
 
 const (
@@ -1306,5 +1307,48 @@ func TestColorModeWithFullBin(t *testing.T) {
 	}
 	if !color.NoColor {
 		t.Fatal("color.NoColor should be true when mode=never and full_bin is set")
+	}
+}
+
+func TestTmpDirAdjustsDefaultEntrypoint(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, goos, cmd string
+		entry, want     entrypoint
+	}{
+		{
+			name:  "follows default cmd",
+			goos:  "linux",
+			cmd:   "go build -o ./tmp/main .",
+			entry: entrypoint{"./tmp/main", "server"},
+			want:  entrypoint{"./.tmp/main", "server"},
+		},
+		{
+			name:  "follows default cmd on windows",
+			goos:  PlatformWindows,
+			cmd:   "go build -o ./tmp/main.exe .",
+			entry: entrypoint{`tmp\main.exe`},
+			want:  entrypoint{`.tmp\main.exe`},
+		},
+		{
+			name:  "kept with custom cmd",
+			goos:  "linux",
+			cmd:   "go build -o ./tmp/main ./cmd/api",
+			entry: entrypoint{"./tmp/main"},
+			want:  entrypoint{"./tmp/main"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Config{
+				TmpDir: ".tmp",
+				Build:  cfgBuild{CfgBuildCommon: CfgBuildCommon{Cmd: tc.cmd, Entrypoint: tc.entry}},
+			}
+
+			cfg.adjustDefaultsForTmpDirWithOS(tc.goos)
+
+			assert.Equal(t, tc.want, cfg.Build.Entrypoint)
+		})
 	}
 }

@@ -790,6 +790,11 @@ func (c *Config) adjustDefaultsForTmpDirWithOS(goos string) {
 
 	if c.Build.Cmd == defaultCmd {
 		c.Build.Cmd = newCmd
+		// `air init` writes the default entrypoint into the config, so it has
+		// to follow the output path. A custom cmd may still write to ./tmp.
+		if len(c.Build.Entrypoint) > 0 && c.Build.Entrypoint[0] == defaultBin {
+			c.Build.Entrypoint[0] = newBin
+		}
 	}
 	if c.Build.Bin == defaultBin {
 		c.Build.Bin = newBin
