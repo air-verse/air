@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,3 +296,68 @@ func (discoveryTestWatcher) Errors() <-chan error          { return nil }
 func (discoveryTestWatcher) Add(string) error              { return nil }
 func (discoveryTestWatcher) Remove(string) error           { return nil }
 func (discoveryTestWatcher) Close() error                  { return nil }
+
+func TestCleanupRightAfterWatchPath(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+
+	w := &closingTestWatcher{
+		events: make(chan fsnotify.Event),
+		errors: make(chan error),
+	}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool, 10),
+		exitCh:        make(chan bool),
+		exiter:        defaultExiter{},
+		proxy:         NewProxy(&cfg.Proxy),
+	}
+
+	require.NoError(t, e.watchPath(cfg.Root))
+	e.cleanup()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.mu.RLock()
+		active := e.watchers
+		e.mu.RUnlock()
+		if w.reads.Load() > 0 && active == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("watch goroutine did not exit after cleanup closed the watcher")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+type closingTestWatcher struct {
+	events chan fsnotify.Event
+	errors chan error
+	reads  atomic.Int32
+}
+
+func (w *closingTestWatcher) Events() <-chan fsnotify.Event {
+	w.reads.Add(1)
+	return w.events
+}
+
+func (w *closingTestWatcher) Errors() <-chan error {
+	return w.errors
+}
+
+func (w *closingTestWatcher) Add(string) error {
+	return nil
+}
+
+func (w *closingTestWatcher) Remove(string) error {
+	return nil
+}
+
+func (w *closingTestWatcher) Close() error {
+	close(w.events)
+	close(w.errors)
+	return nil
+}
