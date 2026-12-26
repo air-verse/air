@@ -207,6 +207,11 @@ func (e *Engine) watchTree(root string, onFile func(string)) error {
 // descends into them. Every path it does add is recorded in registered. watchNewDir goes through
 // watchTree, which passes nil, so directories created while air runs are handled as before.
 func (e *Engine) watchTreeUnique(root string, onFile func(string), registered map[string]struct{}) error {
+	return e.walkWatchTree(root, onFile, registered, make(map[string]struct{}))
+}
+
+func (e *Engine) walkWatchTree(root string, onFile func(string), registered, visited map[string]struct{}) error {
+	visited[root] = struct{}{}
 	watch := func(path string) error {
 		if _, ok := registered[path]; ok {
 			return nil
@@ -230,6 +235,12 @@ func (e *Engine) watchTreeUnique(root string, onFile func(string), registered ma
 	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
 		// NOTE: path is absolute
+		if target := e.symlinkDirTarget(path, info); target != "" {
+			if _, ok := visited[target]; ok || isHiddenDirectory(path) || e.isExcludeDir(path) {
+				return nil
+			}
+			return e.walkWatchTree(target, onFile, registered, visited)
+		}
 		if info != nil && !info.IsDir() {
 			explicit := e.checkIncludeFile(path)
 			if explicit {
@@ -301,25 +312,6 @@ func (e *Engine) cacheFileChecksums(root string) error {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
 				return filepath.SkipDir
 			}
-
-			// Follow symbolic link
-			if e.config.Build.FollowSymlink && (info.Mode()&os.ModeSymlink) > 0 {
-				link, err := filepath.EvalSymlinks(path)
-				if err != nil {
-					return err
-				}
-				linkInfo, err := os.Stat(link)
-				if err != nil {
-					return err
-				}
-				if linkInfo.IsDir() {
-					err = e.watchPath(link)
-					if err != nil {
-						return err
-					}
-				}
-				return nil
-			}
 		}
 
 		if e.isExcludeFile(path) || !e.isIncludeExt(path) && !e.checkIncludeFile(path) {
@@ -341,6 +333,17 @@ func (e *Engine) cacheFileChecksums(root string) error {
 
 		return nil
 	})
+}
+
+func (e *Engine) symlinkDirTarget(path string, info os.FileInfo) string {
+	if !e.config.Build.FollowSymlink || info == nil || info.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil || !isDir(target) {
+		return ""
+	}
+	return target
 }
 
 func (e *Engine) rewatchFile(name string) {
