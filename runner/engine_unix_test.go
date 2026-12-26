@@ -14,6 +14,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestStopBinCancelsPendingRerun tests that a bin stopped during rerun_delay is not started again.
+// It used to keep running next to the bin of the next build.
+func TestStopBinCancelsPendingRerun(t *testing.T) {
+	tmpDir := t.TempDir()
+	chdir(t, tmpDir)
+	engine, err := NewEngine("", nil, true)
+	require.NoError(t, err)
+	engine.config.Log.Silent = true
+	engine.config.Build.Entrypoint = entrypoint{}
+	engine.config.Build.Bin = `sh -c 'echo x >> runs'`
+	engine.config.Build.Rerun = true
+	engine.config.Build.RerunDelay = 500
+
+	runs := func() int {
+		data, _ := os.ReadFile(filepath.Join(tmpDir, "runs"))
+		return len(strings.Fields(string(data)))
+	}
+	require.NoError(t, engine.runBin())
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		exited := false
+		engine.withLock(func() { exited = engine.binStopCh == nil })
+		return exited && runs() == 1
+	}, "bin to exit"))
+
+	engine.stopBin()
+	require.Never(t, func() bool { return runs() > 1 }, time.Second, 50*time.Millisecond)
+}
+
 // TestOverlappingBuildsLeaveOneRunningBin tests that overlapping builds leave exactly one bin
 // running, the newest. This is a regression test for issue #947: a superseded build could keep
 // running alongside a newer one, and both started a bin.
