@@ -61,7 +61,7 @@ Air は Go アプリケーション開発用のライブリロードコマンド
 
 ### `go install` を使う場合（推奨）
 
-go 1.25 以上が必要です。
+go 1.26 以上が必要です。
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### `go get -tool` を使う場合（プロジェクトへのインストール）
 
-go 1.25 以上が必要です。
+go 1.26 以上が必要です。
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -424,8 +424,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# 1.25以上の任意のバージョンを選択してください
-FROM golang:1.25-alpine
+# 1.26以上の任意のバージョンを選択してください
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -485,7 +485,7 @@ bin の `'` をエスケープするには `\` を使用したほうが良いで
 
 ## 開発
 
-必要な Go のバージョンは 1.25+ です（`go.mod` を参照）。
+必要な Go のバージョンは 1.26+ です（`go.mod` を参照）。
 
 ```shell
 # プロジェクトをフォークしてください

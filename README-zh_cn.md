@@ -61,7 +61,7 @@ Air 是为 Go 应用开发设计的实时重载命令行工具。只需在你的
 
 ### 使用 `go install`（推荐）
 
-使用 go 1.25 或更高版本：
+使用 go 1.26 或更高版本：
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### 使用 `go get -tool`（安装到项目中）
 
-使用 go 1.25 或更高版本：
+使用 go 1.26 或更高版本：
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -424,8 +424,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# 选择你想要的版本，>= 1.25
-FROM golang:1.25-alpine
+# 选择你想要的版本，>= 1.26
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -485,7 +485,7 @@ export PATH=$PATH:$(go env GOPATH)/bin <---- 请确认这行在您的配置信�
 
 ## 开发
 
-请注意：当前需要 Go 1.25+（见 `go.mod`）。
+请注意：当前需要 Go 1.26+（见 `go.mod`）。
 
 ```shell
 # 1. 首先复刻（fork）这个项目

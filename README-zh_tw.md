@@ -61,7 +61,7 @@ Air 是一個用於開發 Go 應用的自動重新編譯執行命令列工具。
 
 ### 使用 `go install`（推薦）
 
-需要使用 go 1.25 或更高版本：
+需要使用 go 1.26 或更高版本：
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### 使用 `go get -tool`（安裝到專案中）
 
-需要使用 go 1.25 或更高版本：
+需要使用 go 1.26 或更高版本：
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -424,8 +424,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# 選擇你想要的版本，>= 1.25
-FROM golang:1.25-alpine
+# 選擇你想要的版本，>= 1.26
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -485,7 +485,7 @@ export PATH=$PATH:$(go env GOPATH)/bin <---- Confirm this line in you profile!!!
 
 ## 開發
 
-請注意：目前需要 Go 1.25+（請參考 `go.mod`）。
+請注意：目前需要 Go 1.26+（請參考 `go.mod`）。
 
 ```shell
 # Fork this project
