@@ -257,8 +257,10 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		resp.StatusCode == http.StatusNoContent ||
 		resp.StatusCode == http.StatusNotModified
 
-	// Handle non-HTML responses
-	if noBody || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+	// Forward downloads without decoding them or adding the reload script.
+	disposition, _, _ := strings.Cut(resp.Header.Get("Content-Disposition"), ";")
+	attachment := strings.EqualFold(strings.TrimSpace(disposition), "attachment")
+	if noBody || attachment || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {
