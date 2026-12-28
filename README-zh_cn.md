@@ -252,10 +252,16 @@ startup_banner = ""
 [build]
 entrypoint = ["./tmp/main"]
 args_bin = ["server", ":8080"]
+```
 
+```toml
+[build]
 # 也可以把默认参数直接内联写在二进制文件后面。
 entrypoint = ["./tmp/main", "server", ":8080"]
+```
 
+```toml
+[build]
 # 不带路径分隔符时会从 PATH 中查找，例如 dlv。
 entrypoint = [
   "dlv", "exec", "--accept-multiclient", "--log", "--headless", "--continue",

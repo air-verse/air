@@ -252,10 +252,16 @@ startup_banner = ""
 [build]
 entrypoint = ["./tmp/main"]
 args_bin = ["server", ":8080"]
+```
 
+```toml
+[build]
 # 也可以把預設參數直接內聯寫在執行檔後面。
 entrypoint = ["./tmp/main", "server", ":8080"]
+```
 
+```toml
+[build]
 # 不帶路徑分隔符號時會從 PATH 中尋找，例如 dlv。
 entrypoint = [
   "dlv", "exec", "--accept-multiclient", "--log", "--headless", "--continue",
