@@ -190,6 +190,22 @@ func (e *Engine) watchConfiguredDirs() error {
 		}
 		seen[cleaned] = struct{}{}
 	}
+	// The walks skip directories left out by include_dir, exclude_dir or a leading dot,
+	// but an include_file there still has to be watched.
+	for _, file := range e.config.Build.IncludeFile {
+		path := filepath.Join(e.config.Root, file)
+		if _, ok := registered[path]; ok {
+			continue
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		// watchPath logs the error. One unreadable file must not keep air from starting.
+		if err := e.watchPath(path); err != nil {
+			continue
+		}
+		registered[path] = struct{}{}
+	}
 	return nil
 }
 
