@@ -344,6 +344,8 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	// mergo skips zero values, which would drop an explicit keep_scroll = false.
+	ret.Screen = cfg.Screen
 
 	if err = applyPlatformOverrides(ret); err != nil {
 		return nil, false, err
@@ -623,7 +625,8 @@ func readConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	cfg := new(Config)
+	// Start from the screen defaults so omitted keys keep them.
+	cfg := &Config{Screen: defaultConfigBase().Screen}
 	if err = toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}

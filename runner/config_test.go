@@ -12,6 +12,7 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -1349,6 +1350,33 @@ func TestTmpDirAdjustsDefaultEntrypoint(t *testing.T) {
 			cfg.adjustDefaultsForTmpDirWithOS(tc.goos)
 
 			assert.Equal(t, tc.want, cfg.Build.Entrypoint)
+		})
+	}
+}
+
+func TestInitConfigKeepScroll(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, content string
+		want          bool
+	}{
+		{name: "explicit false", content: "[screen]\nkeep_scroll = false\n", want: false},
+		{name: "explicit true", content: "[screen]\nkeep_scroll = true\n", want: true},
+		{name: "omitted key", content: "[screen]\nclear_on_rebuild = true\n", want: true},
+		{name: "omitted section", content: "[build]\ndelay = 0\n", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), dftTOML)
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o644))
+
+			cfg, err := InitConfigForDisplay(path, nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, cfg.Screen.KeepScroll)
+			// delay = 0 must keep falling back to the default, see #473.
+			assert.Equal(t, defaultConfig().Build.Delay, cfg.Build.Delay)
 		})
 	}
 }
