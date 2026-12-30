@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -353,6 +354,90 @@ func (discoveryTestWatcher) Add(string) error              { return nil }
 func (discoveryTestWatcher) Remove(string) error           { return nil }
 func (discoveryTestWatcher) Close() error                  { return nil }
 
+func TestCleanupRightAfterWatchPath(t *testing.T) {
+	e, w := startClosingTestWatcher(t)
+	e.cleanup()
+	requireWatcherStopped(t, e, w)
+}
+
+func TestWatchPathExitsOnChannelClose(t *testing.T) {
+	// Leave the stop signal and the other channel open so only the
+	// selected channel can cause the watch goroutine to exit.
+	t.Run("events", func(t *testing.T) {
+		e, w := startClosingTestWatcher(t)
+		close(w.events)
+		requireWatcherStopped(t, e, w)
+	})
+	t.Run("errors", func(t *testing.T) {
+		e, w := startClosingTestWatcher(t)
+		close(w.errors)
+		requireWatcherStopped(t, e, w)
+	})
+}
+
+func startClosingTestWatcher(t *testing.T) (*Engine, *closingTestWatcher) {
+	t.Helper()
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+
+	w := &closingTestWatcher{
+		events: make(chan fsnotify.Event),
+		errors: make(chan error),
+	}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool, 10),
+		exitCh:        make(chan bool),
+		exiter:        defaultExiter{},
+		proxy:         NewProxy(&cfg.Proxy),
+	}
+
+	t.Cleanup(func() { close(e.watcherStopCh) })
+	require.NoError(t, e.watchPath(cfg.Root, &sync.Map{}))
+	return e, w
+}
+
+func requireWatcherStopped(t *testing.T, e *Engine, w *closingTestWatcher) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		// A zero count alone can also mean the goroutine hasn't started.
+		return w.reads.Load() > 0 && e.watchers == 0
+	}, 5*time.Second, 10*time.Millisecond, "watch goroutine did not exit")
+}
+
+type closingTestWatcher struct {
+	events chan fsnotify.Event
+	errors chan error
+	reads  atomic.Int32
+}
+
+func (w *closingTestWatcher) Events() <-chan fsnotify.Event {
+	w.reads.Add(1)
+	return w.events
+}
+
+func (w *closingTestWatcher) Errors() <-chan error {
+	return w.errors
+}
+
+func (w *closingTestWatcher) Add(string) error {
+	return nil
+}
+
+func (w *closingTestWatcher) Remove(string) error {
+	return nil
+}
+
+func (w *closingTestWatcher) Close() error {
+	close(w.events)
+	close(w.errors)
+	return nil
+}
+
 func TestWatchConfiguredDirsIncludeFileInSkippedDir(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -385,7 +470,6 @@ func TestWatchConfiguredDirsIncludeFileInSkippedDir(t *testing.T) {
 				t.Cleanup(func() {
 					close(e.exitCh)
 					close(e.watcherStopCh)
-					// Closing the watcher under a running watch goroutine panics it.
 					require.Eventually(t, func() bool {
 						e.mu.RLock()
 						defer e.mu.RUnlock()

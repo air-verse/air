@@ -403,7 +403,10 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 			select {
 			case <-e.watcherStopCh:
 				return
-			case ev := <-e.watcher.Events():
+			case ev, ok := <-e.watcher.Events():
+				if !ok {
+					return
+				}
 				e.mainDebug("event: %+v", ev)
 				if !validEvent(ev) {
 					break
@@ -413,7 +416,10 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 					break
 				}
 				e.queueFileEvent(ev.Name, renameOrRemoveEvent(ev), false)
-			case err := <-e.watcher.Errors():
+			case err, ok := <-e.watcher.Errors():
+				if !ok {
+					return
+				}
 				e.watcherLog("error: %s", err.Error())
 			}
 		}
