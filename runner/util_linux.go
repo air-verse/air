@@ -14,8 +14,7 @@ import (
 	"time"
 )
 
-// descendantExitTimeout bounds the wait for killed descendants to exit. It is shorter than
-// stopBinGrace so killCmd still returns before stopBin gives up on it.
+// Leave room within stopBinGrace for signaling and waiting for the shell.
 const descendantExitTimeout = 3 * time.Second
 
 func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
@@ -152,9 +151,9 @@ func signalProcessTree(pid int, sig syscall.Signal) ([]int, error) {
 	return signaled, errors.Join(errs...)
 }
 
-// waitForExit waits until every pid has exited or timeout expires. Descendants are not our
-// children, so wait(2) cannot be used. Until they exit they keep their ports and files open, which
-// makes a restarted bin fail with "address already in use".
+// waitForExit makes a best-effort wait for signaled descendants to release their ports.
+// We cannot use wait(2) for grandchildren. The /proc snapshot can miss processes, and
+// unreadable entries or a timeout can end the wait while a port is still in use.
 func waitForExit(pids []int, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for _, pid := range pids {
@@ -164,9 +163,8 @@ func waitForExit(pids []int, timeout time.Duration) {
 	}
 }
 
-// processExited reports whether pid is gone or a zombie whose threads have all exited. A zombie
-// counts because nothing may ever reap it, e.g. when Air is PID 1 in a container. The remaining
-// threads matter because they keep the open files of a zombie main thread alive.
+// Treat unreadable PIDs and zombies with no remaining worker threads as exited.
+// A zombie may never be reaped, but live threads can still hold its files open.
 func processExited(pid int) bool {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {

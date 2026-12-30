@@ -1800,6 +1800,49 @@ func TestRunBinRegistersBinBeforeReturning(t *testing.T) {
 	e.stopBin()
 }
 
+func TestRunBinDoesNotRerunWhileStopping(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX sleep command")
+	}
+
+	e := Engine{config: &Config{}}
+	e.config.Log.Silent = true
+	e.config.Build.Bin = "exec sleep 5"
+	e.config.Build.Rerun = true
+	e.config.Build.RerunDelay = 1
+
+	// Hold shutdown open after the shell exits, as Linux does while waiting for descendants.
+	exited := make(chan struct{})
+	release := make(chan struct{})
+	require.NoError(t, e.runBinWithKill(func(cmd *exec.Cmd) (int, error) {
+		pid, err := e.killCmd(cmd)
+		close(exited)
+		<-release
+		return pid, err
+	}))
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		e.stopBin()
+	}()
+	defer func() {
+		close(release)
+		<-stopped
+	}()
+
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the shell to exit")
+	}
+	assert.Never(t, func() bool {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		return e.binStopCh != nil
+	}, 200*time.Millisecond, 5*time.Millisecond, "started another bin during shutdown")
+}
+
 func TestEngineLoadEnvFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	envPath := filepath.Join(tmpDir, ".env")

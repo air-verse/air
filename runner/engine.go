@@ -898,6 +898,10 @@ func (e *Engine) runPostCmd() error {
 }
 
 func (e *Engine) runBin() error {
+	return e.runBinWithKill(e.killCmd)
+}
+
+func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 	// killFunc returns a chan of chan of int that should be used to shutdown the bin currently being run
 	// The chan int that is passed in will be used to signal completion of the shutdown
 	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
@@ -912,10 +916,10 @@ func (e *Engine) runBin() error {
 
 			select {
 			case closer = <-shutdown:
-				// stopBin has been called from start or cleanup
-				// defer the signalling of shutdown completion before attempting to kill further down
+				// The shell can exit while killCmd is still waiting for descendants.
+				// Cancel reruns now, but acknowledge shutdown only after killCmd returns.
+				close(killCh)
 				defer close(closer)
-				defer close(killCh)
 			case <-processExit:
 				// the process is exited, return
 				e.withLock(func() {
@@ -932,7 +936,7 @@ func (e *Engine) runBin() error {
 
 			e.mainDebug("trying to kill pid %d, cmd %+v", cmd.Process.Pid, cmd.Args)
 
-			pid, err := e.killCmd(cmd)
+			pid, err := killCmd(cmd)
 			if err != nil {
 				e.mainDebug("failed to kill PID %d, error: %s", pid, err.Error())
 				if cmd.ProcessState != nil && !cmd.ProcessState.Exited() {
@@ -950,7 +954,6 @@ func (e *Engine) runBin() error {
 
 	e.runnerLog("running...")
 
-	// control killFunc should be kill or not
 	killCh := make(chan struct{})
 	// startBin starts the bin and registers its killFunc before returning, so a stopBin that follows
 	// runBin always finds the bin to stop.

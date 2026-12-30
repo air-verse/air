@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,26 +127,44 @@ func Test_readChildPIDs_NonMainThread(t *testing.T) {
 	require.Contains(t, children, cmd.Process.Pid)
 }
 
-// Test_killCmd_WaitsForDescendants tests that killCmd returns only after the whole process tree has
-// exited. A descendant that is still exiting holds its ports, which breaks the restarted bin.
 func Test_killCmd_WaitsForDescendants(t *testing.T) {
-	e := Engine{config: &Config{}}
-	cmd, _, _, err := e.startCmd("for i in $(seq 50); do sleep 60 & done; wait")
+	// Every sleep inherits the listener. The port stays busy until the last copy closes.
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	file, err := listener.File()
+	require.NoError(t, listener.Close())
 	require.NoError(t, err)
 
-	var descendants []int
+	e := Engine{config: &Config{}}
+	cmd := e.newCmd("for i in $(seq 50); do sleep 60 & done; exec 3>&-; wait")
+	cmd.ExtraFiles = []*os.File{file}
+	err = cmd.Start()
+	require.NoError(t, file.Close())
+	require.NoError(t, err)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = killProcessTree(cmd.Process.Pid)
+			_ = cmd.Wait()
+		}
+	})
+
 	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
-		descendants, _ = collectDescendantPIDs(cmd.Process.Pid)
+		descendants, _ := collectDescendantPIDs(cmd.Process.Pid)
 		return len(descendants) == 50
 	}, "descendants to start"))
 
-	_, err = e.killCmd(cmd)
-	var running []int
-	for _, pid := range descendants {
-		if !processExited(pid) {
-			running = append(running, pid)
-		}
+	probe, err := net.Listen("tcp4", addr)
+	if err == nil {
+		_ = probe.Close()
 	}
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+
+	_, err = e.killCmd(cmd)
+	stopped = true
 	require.NoError(t, err)
-	require.Empty(t, running, "descendants still running after killCmd returned")
+	rebound, err := net.Listen("tcp4", addr)
+	require.NoError(t, err, "descendants still hold the listener after killCmd returned")
+	require.NoError(t, rebound.Close())
 }

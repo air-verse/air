@@ -216,6 +216,8 @@ air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 
 啟用 `--build.send_interrupt` 後，`--build.kill_delay` 可以使用毫秒數或 Go 時間長度字串。例如，`1500` 和 `1.5s` 都會給程序 1.5 秒的結束時間。負值視為零。
 
+在 Linux 上，Air 送出 `SIGKILL` 後，會等待它找到並成功送出訊號的後代程序結束，總共最多等待 3 秒。Air 只能盡力檢查。如果遺漏了程序或等待逾時，下次啟動時連接埠可能仍被占用。如果 shell 收到 `SIGINT` 後結束，Air 會略過這個步驟。
+
 對於需要輸入列表的參數，可以使用逗號將項目分隔：
 
 ```shell
