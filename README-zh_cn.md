@@ -252,10 +252,16 @@ startup_banner = ""
 [build]
 entrypoint = ["./tmp/main"]
 args_bin = ["server", ":8080"]
+```
 
+```toml
+[build]
 # 也可以把默认参数直接内联写在二进制文件后面。
 entrypoint = ["./tmp/main", "server", ":8080"]
+```
 
+```toml
+[build]
 # 不带路径分隔符时会从 PATH 中查找，例如 dlv。
 entrypoint = [
   "dlv", "exec", "--accept-multiclient", "--log", "--headless", "--continue",
@@ -316,6 +322,8 @@ cmd = "templ generate"
 
 被规则匹配到的文件只会执行该规则的 `cmd`，绝不会触发重新构建，即使它同时也符合主构建的监听条件。规则涉及的目录即使写在 `exclude_dir` 里也依然会被监听。在这些被排除的目录及其子目录中，修改不匹配任何规则的文件也不会触发主构建。如果规则的命令生成了主构建正在监听的文件（例如 `templ generate` 生成 `.go` 文件），重新构建自然会随之触发。
 
+规则的 `include_dir` 不会扩大主构建的 `include_dir` 范围。例如，如果主构建只监听 `backend`，修改 `web/app.js` 仍会触发 `assets` 规则，但修改 `web/index.html` 不会重新构建应用。
+
 Air 运行期间新增目录时（例如将已有文件的目录移入项目），Air 会按原有的监听过滤条件和规则优先级检查目录中的文件。符合条件的文件无需再次编辑，就能触发规则命令或重新构建。即使启用了 `exclude_unchanged`，符合主构建条件的新发现文件也不会仅因校验和已被缓存而跳过重新构建。
 
 每条规则支持 `include_dir`、`include_ext`、`include_file`、`exclude_regex` 以及 `delay`（防抖时间，单位毫秒，默认 1000）。`include_*` 匹配条件至少要填一项。规则会等待命令执行完毕；执行期间到达的变更会排队，结束后再跑一次。
@@ -334,7 +342,7 @@ proxy_port = 8090
 app_port = 8080
 ```
 
-照常启动 `air`，然后在浏览器中访问 `http://127.0.0.1:8090`，而不是应用自己的端口。请求会被转发到 `app_port`，同时 Air 会在 HTML 页面的 `</body>` 标签前注入一小段脚本。构建完成后，这段脚本就会刷新页面。对于标记为 `Content-Disposition: attachment` 的 HTML 下载文件，Air 会原样转发。
+照常启动 `air`，然后在浏览器中访问 `http://127.0.0.1:8090`，而不是应用自己的端口。请求会被转发到 `app_port`，同时 Air 会在 HTML 页面的 `</body>` 标签前注入一小段脚本。构建完成后，这段脚本就会刷新页面。Air 会原样转发 `206 Partial Content` 响应和标有 `Content-Disposition: attachment` 的下载文件。
 
 代理现在默认只监听 `127.0.0.1`。如果之前通过 Docker 端口映射或局域网访问代理，请设置 `bind = "0.0.0.0"` 或传入 `-proxy.bind 0.0.0.0` 来监听所有 IPv4 接口。请仅允许受信任的客户端访问。任何能连接到代理的人都可以向应用发送请求，并接收实时重载事件。启用 `build.stop_on_error = true` 时，事件还会包含构建错误。
 

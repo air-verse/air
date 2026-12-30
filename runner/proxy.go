@@ -190,7 +190,16 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delHopByHopHeaders(req.Header)
-	req.Header.Set("X-Forwarded-For", r.RemoteAddr)
+	// X-Forwarded-For lists client IPs, so drop the port and keep any chain
+	// from proxies in front of air, the same way httputil.ReverseProxy does.
+	clientIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(clientIP); err == nil {
+		clientIP = host
+	}
+	if prior := req.Header.Values("X-Forwarded-For"); len(prior) > 0 {
+		clientIP = strings.Join(prior, ", ") + ", " + clientIP
+	}
+	req.Header.Set("X-Forwarded-For", clientIP)
 
 	// set the via header
 	viaHeaderValue := fmt.Sprintf("%s %s", r.Proto, r.Host)
@@ -251,16 +260,17 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Determine if this is a streaming response
 	streaming := isStreamingResponse(resp)
 
-	// HEAD, 204 and 304 responses never carry a body, so there is no page to
-	// inject the script into even when they declare an HTML content type.
-	noBody := r.Method == http.MethodHead ||
-		resp.StatusCode == http.StatusNoContent ||
-		resp.StatusCode == http.StatusNotModified
-
-	// Forward downloads without decoding them or adding the reload script.
 	disposition, _, _ := strings.Cut(resp.Header.Get("Content-Disposition"), ";")
-	attachment := strings.EqualFold(strings.TrimSpace(disposition), "attachment")
-	if noBody || attachment || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+
+	// Bodyless responses have nothing to rewrite. Preserve the original bytes
+	// for downloads and for partial responses described by Content-Range.
+	skipInjection := r.Method == http.MethodHead ||
+		resp.StatusCode == http.StatusNoContent ||
+		resp.StatusCode == http.StatusNotModified ||
+		resp.StatusCode == http.StatusPartialContent ||
+		strings.EqualFold(strings.TrimSpace(disposition), "attachment")
+
+	if skipInjection || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {

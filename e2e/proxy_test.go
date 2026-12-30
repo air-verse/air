@@ -131,6 +131,35 @@ func TestProxyInjectsReloadScript(t *testing.T) {
 	assert.Equal(t, httpBody(p.appURL+"/json"), httpBody(p.proxyURL+"/json"))
 }
 
+func TestProxyPreservesHTMLByteRanges(t *testing.T) {
+	t.Parallel()
+	p := startProxyApp(t, "")
+
+	fetchRange := func(url string) (string, string, int64) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, url+"/range", nil)
+		require.NoError(t, err)
+		req.Header.Set("Range", "bytes=7-")
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusPartialContent, resp.StatusCode)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body), resp.Header.Get("Content-Range"), resp.ContentLength
+	}
+
+	wantBody, wantRange, wantLength := fetchRange(p.appURL)
+	require.Contains(t, wantBody, "</body>")
+	require.NotEmpty(t, wantRange)
+	gotBody, gotRange, gotLength := fetchRange(p.proxyURL)
+	assert.Equal(t, wantRange, gotRange)
+	assert.Equal(t, wantLength, gotLength)
+	if gotBody != wantBody {
+		t.Errorf("proxied range differs from origin: got %d bytes, want %d", len(gotBody), len(wantBody))
+	}
+}
+
 // Browsers subscribe to the SSE endpoint. A rebuild must send "reload", and a
 // failed build with stop_on_error must send "build-failed".
 func TestProxyLiveReloadEvents(t *testing.T) {
