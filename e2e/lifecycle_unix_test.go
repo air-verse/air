@@ -24,6 +24,24 @@ func TestInterruptStopsAirAndApp(t *testing.T) {
 	requirePortFree(t, strings.TrimPrefix(url, "http://127.0.0.1:"))
 }
 
+func TestCleanOnExitAfterWatchingNewDirectory(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "httpapp")
+	writeFile(t, filepath.Join(dir, ".air.toml"), "[misc]\nclean_on_exit = true\n")
+	port := freePort(t)
+	air := startAir(t, dir, []string{"PORT=" + port})
+	waitForBody(t, "http://127.0.0.1:"+port, "v1")
+	tmp := filepath.Join(dir, "tmp")
+	require.DirExists(t, tmp)
+
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "incoming"), 0o755))
+	air.waitForLogCount(t, "watching incoming", 1)
+	air.stop()
+
+	assert.NotContains(t, air.out.String(), "panic:")
+	assert.NoDirExists(t, tmp)
+}
+
 // startGraceful starts air on the graceful fixture with the given [build]
 // settings. The app writes to the returned marker file only if it shuts down
 // gracefully, after shutdownDelay.

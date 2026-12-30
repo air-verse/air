@@ -383,6 +383,28 @@ func TestWatchConfiguredDirsUnwatchableIncludeFileInSkippedDir(t *testing.T) {
 }
 
 func TestCleanupRightAfterWatchPath(t *testing.T) {
+	e, w := startClosingTestWatcher(t)
+	e.cleanup()
+	requireWatcherStopped(t, e, w)
+}
+
+func TestWatchPathExitsOnChannelClose(t *testing.T) {
+	// Leave the stop signal and the other channel open so only the
+	// selected channel can cause the watch goroutine to exit.
+	t.Run("events", func(t *testing.T) {
+		e, w := startClosingTestWatcher(t)
+		close(w.events)
+		requireWatcherStopped(t, e, w)
+	})
+	t.Run("errors", func(t *testing.T) {
+		e, w := startClosingTestWatcher(t)
+		close(w.errors)
+		requireWatcherStopped(t, e, w)
+	})
+}
+
+func startClosingTestWatcher(t *testing.T) (*Engine, *closingTestWatcher) {
+	t.Helper()
 	cfg := defaultConfig()
 	cfg.Root = t.TempDir()
 
@@ -400,22 +422,19 @@ func TestCleanupRightAfterWatchPath(t *testing.T) {
 		proxy:         NewProxy(&cfg.Proxy),
 	}
 
+	t.Cleanup(func() { close(e.watcherStopCh) })
 	require.NoError(t, e.watchPath(cfg.Root))
-	e.cleanup()
+	return e, w
+}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+func requireWatcherStopped(t *testing.T, e *Engine, w *closingTestWatcher) {
+	t.Helper()
+	require.Eventually(t, func() bool {
 		e.mu.RLock()
-		active := e.watchers
-		e.mu.RUnlock()
-		if w.reads.Load() > 0 && active == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("watch goroutine did not exit after cleanup closed the watcher")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer e.mu.RUnlock()
+		// A zero count alone can also mean the goroutine hasn't started.
+		return w.reads.Load() > 0 && e.watchers == 0
+	}, 5*time.Second, 10*time.Millisecond, "watch goroutine did not exit")
 }
 
 type closingTestWatcher struct {
