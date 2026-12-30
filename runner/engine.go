@@ -707,8 +707,10 @@ func (e *Engine) buildRun(stopCh <-chan struct{}) {
 			return
 		}
 	}
+	oldBin, _ := os.Stat(e.config.binPath())
 	if output, err := e.building(stopCh); err != nil {
 		if e.buildCanceled(stopCh, "after build") {
+			e.removePartialBin(oldBin)
 			return
 		}
 		e.buildLog("failed to build, error: %s", err.Error())
@@ -751,6 +753,38 @@ func (e *Engine) buildCanceled(stopCh <-chan struct{}, stage string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// partialBinRemoveTimeout bounds how long to wait for a killed build to release the bin.
+const partialBinRemoveTimeout = time.Second
+
+// removePartialBin removes a .exe bin that a killed build changed. On Windows go build copies its
+// output into place, so a kill can leave a truncated bin. The build ID near its start survives, so
+// the next go build would consider it up to date and never repair it. oldBin describes the bin
+// before the build, nil if there was none; an unchanged bin is kept.
+func (e *Engine) removePartialBin(oldBin os.FileInfo) {
+	bin := e.config.binPath()
+	// Other entrypoints may be scripts, which the user can edit during a build.
+	if filepath.Ext(bin) != ".exe" {
+		return
+	}
+	for deadline := time.Now().Add(partialBinRemoveTimeout); ; time.Sleep(20 * time.Millisecond) {
+		newBin, err := os.Stat(bin)
+		if err != nil {
+			return
+		}
+		if oldBin != nil && newBin.Size() == oldBin.Size() && newBin.ModTime().Equal(oldBin.ModTime()) {
+			return
+		}
+		// The killed process may still hold the file for a moment.
+		if err = os.Remove(bin); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			e.buildLog("failed to remove partial %s, error: %s", e.config.rel(bin), err.Error())
+			return
+		}
 	}
 }
 

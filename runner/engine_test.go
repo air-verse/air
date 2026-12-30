@@ -1784,6 +1784,57 @@ func TestBuildRunKillsCanceledBuild(t *testing.T) {
 	}
 }
 
+// TestCanceledBuildRemovesPartialBin tests that a killed build does not leave a half-written .exe
+// behind. go build would consider it up to date, so the next build would run a broken bin.
+func TestCanceledBuildRemovesPartialBin(t *testing.T) {
+	tests := []struct {
+		name     string
+		bin      string
+		cmd      string
+		wantKept bool
+	}{
+		// Both sh and PowerShell run these.
+		{name: "changed exe", bin: "main.exe", cmd: "echo partial > main.exe; echo x > started.txt; sleep 30"},
+		{name: "unchanged exe", bin: "main.exe", cmd: "echo x > started.txt; sleep 30", wantKept: true},
+		{name: "changed script", bin: "run.sh", cmd: "echo edited > run.sh; echo x > started.txt; sleep 30", wantKept: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chdir(t, t.TempDir())
+			e, err := NewEngine("", nil, true)
+			require.NoError(t, err)
+			e.config.Log.Silent = true
+			e.config.Build.Cmd = tt.cmd
+			e.config.Build.Entrypoint = entrypoint{}
+			e.config.Build.Bin = tt.bin
+			require.NoError(t, os.WriteFile(tt.bin, []byte("previous build"), 0o755))
+
+			stopCh := e.supersedeBuild()
+			done := make(chan struct{})
+			go func() {
+				e.buildRun(stopCh)
+				close(done)
+			}()
+			require.NoError(t, waitForCondition(t, 10*time.Second, func() bool {
+				_, err := os.Stat("started.txt")
+				return err == nil
+			}, "build to start"))
+			e.supersedeBuild()
+
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the canceled build should have been killed")
+			}
+			if tt.wantKept {
+				assert.FileExists(t, tt.bin)
+			} else {
+				assert.NoFileExists(t, tt.bin)
+			}
+		})
+	}
+}
+
 // TestRunBinRegistersBinBeforeReturning tests that a stopBin right after runBin stops the new bin.
 // runBin used to register the bin from a goroutine, so a quick stopBin could find nothing to stop.
 func TestRunBinRegistersBinBeforeReturning(t *testing.T) {
