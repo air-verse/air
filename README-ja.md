@@ -252,10 +252,16 @@ startup_banner = ""
 [build]
 entrypoint = ["./tmp/main"]
 args_bin = ["server", ":8080"]
+```
 
+```toml
+[build]
 # デフォルト引数をバイナリの直後にインラインで書くこともできます。
 entrypoint = ["./tmp/main", "server", ":8080"]
+```
 
+```toml
+[build]
 # パス区切り文字を省くと、dlv のように PATH から解決されます。
 entrypoint = [
   "dlv", "exec", "--accept-multiclient", "--log", "--headless", "--continue",
