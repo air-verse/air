@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -756,6 +757,10 @@ func (e *Engine) buildCanceled(stopCh <-chan struct{}, stage string) bool {
 	}
 }
 
+// Recognize simple go build commands, including the quoted paths Air generates.
+// Leave ambiguous shell commands alone rather than guessing which file they write.
+var goBuildOutput = regexp.MustCompile(`^go build -o[ =]("[\w./\\: -]+"|[\w./\\:-]+)(?:\s+[\w./\\:]+)*(?:;|$)`)
+
 // snapshotBuildOutput only considers direct outputs in Air's temporary directory.
 // A command resolved through PATH or full_bin may launch a separately installed tool.
 func (e *Engine) snapshotBuildOutput() (string, os.FileInfo) {
@@ -765,6 +770,19 @@ func (e *Engine) snapshotBuildOutput() (string, os.FileInfo) {
 		return "", nil
 	}
 
+	// Even a launcher inside tmp_dir can be a different file from the output.
+	match := goBuildOutput.FindStringSubmatch(e.config.Build.Cmd)
+	if match == nil {
+		return "", nil
+	}
+	output, err := filepath.Abs(strings.Trim(match[1], `"`))
+	if err != nil || output != bin {
+		return "", nil
+	}
+	return snapshotExecutable(bin)
+}
+
+func snapshotExecutable(bin string) (string, os.FileInfo) {
 	info, err := os.Lstat(bin)
 	if errors.Is(err, os.ErrNotExist) {
 		return bin, nil

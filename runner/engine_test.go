@@ -1784,14 +1784,29 @@ func TestBuildRunKillsCanceledBuild(t *testing.T) {
 	}
 }
 
-func TestSnapshotBuildOutputStatError(t *testing.T) {
-	cfg := defaultConfig()
-	cfg.Root = t.TempDir()
+func TestSnapshotExecutableStatError(t *testing.T) {
 	// An embedded NUL makes Lstat fail even when the test runs as root.
-	cfg.Build.Entrypoint = entrypoint{filepath.Join(cfg.tmpPath(), "invalid\x00.exe")}
-	e := &Engine{config: &cfg}
-	bin, _ := e.snapshotBuildOutput()
+	bin, _ := snapshotExecutable(filepath.Join(t.TempDir(), "invalid\x00.exe"))
 	assert.Empty(t, bin)
+}
+
+func TestSnapshotBuildOutput(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(root)
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.TmpDir = "build dir"
+	cfg.Build.Entrypoint = entrypoint{filepath.Join(cfg.tmpPath(), "main.exe")}
+	e := &Engine{config: &cfg}
+
+	cfg.Build.Cmd = `go build -o "./build dir/main.exe" .`
+	bin, _ := e.snapshotBuildOutput()
+	require.Equal(t, cfg.binPath(), bin)
+
+	cfg.Build.Cmd = "make build"
+	bin, _ = e.snapshotBuildOutput()
+	require.Empty(t, bin)
 }
 
 // TestCanceledBuildRemovesPartialBin tests that a killed build does not leave a half-written .exe
@@ -1811,6 +1826,7 @@ func TestCanceledBuildRemovesPartialBin(t *testing.T) {
 		{name: "changed script", bin: "tmp/run.sh", wantKept: true},
 		{name: "outside tmp_dir", bin: "./tool.exe", wantKept: true},
 		{name: "PATH tool inside tmp_dir", bin: "tmp/dlv.exe", fromPath: true, wantKept: true},
+		{name: "explicit tool inside tmp_dir", bin: "tmp/dlv.exe", wantKept: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1818,7 +1834,10 @@ func TestCanceledBuildRemovesPartialBin(t *testing.T) {
 			require.NoError(t, err)
 			t.Chdir(root)
 			require.NoError(t, os.Mkdir("tmp", 0o755))
-			if !tt.missing {
+			require.NoError(t, os.WriteFile("main.go", []byte("package main\nfunc main() {}\n"), 0o644))
+			if !tt.missing && tt.bin == "tmp/main.exe" {
+				require.NoError(t, exec.Command("go", "build", "-o", tt.bin, "main.go").Run())
+			} else if !tt.missing {
 				require.NoError(t, os.WriteFile(tt.bin, []byte("previous build"), 0o755))
 			}
 			entry := tt.bin
@@ -1830,12 +1849,17 @@ func TestCanceledBuildRemovesPartialBin(t *testing.T) {
 			cfg := defaultConfig()
 			cfg.Log.Silent = true
 			cfg.Build.Entrypoint = entrypoint{entry}
-			// Both sh and PowerShell run this command.
-			cfg.Build.Cmd = "echo x > started.txt; sleep 30"
+			// A failed compilation leaves the previous executable untouched.
+			source := "main.go"
+			if tt.unchanged {
+				source = "missing.go"
+			}
+			cfg.Build.Cmd = "go build -o ./tmp/main.exe " + source + "; echo x > started.txt; sleep 30"
 			require.NoError(t, cfg.preprocess(nil))
 			require.Equal(t, filepath.Join(root, tt.bin), cfg.binPath())
 			e, err := NewEngineWithConfig(&cfg, true)
 			require.NoError(t, err)
+			t.Cleanup(func() { _ = e.watcher.Close() })
 
 			stopCh := e.supersedeBuild()
 			done := make(chan struct{})
