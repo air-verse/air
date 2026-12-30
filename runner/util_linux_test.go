@@ -171,3 +171,55 @@ func Test_killCmd_WaitsForDescendants(t *testing.T) {
 	require.NoError(t, err, "descendants still hold the listener after killCmd returned")
 	require.NoError(t, rebound.Close())
 }
+
+func TestSignalProcessTreeReportsDescendants(t *testing.T) {
+	e := Engine{config: &Config{}}
+	cmd := e.newCmd("sleep 30 & echo $! > child; wait")
+	cmd.Dir = t.TempDir()
+	require.NoError(t, cmd.Start())
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	})
+
+	var child int
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		data, err := os.ReadFile(filepath.Join(cmd.Dir, "child"))
+		if err != nil {
+			return false
+		}
+		child, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil
+	}, "shell to publish its child's PID"))
+
+	// An invalid signal must not count any descendants as signaled.
+	signaled, err := signalProcessTree(pid, syscall.Signal(999))
+	require.ErrorIs(t, err, syscall.EINVAL)
+	require.Empty(t, signaled)
+
+	// Signal zero checks that the same tree is still alive without terminating it.
+	signaled, err = signalProcessTree(pid, 0)
+	require.NoError(t, err)
+	require.Equal(t, []int{child}, signaled)
+}
+
+func TestProcessExitedBeforeAndAfterReaping(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	pid := cmd.Process.Pid
+	require.False(t, processExited(pid))
+
+	// Until Wait reaps the child, its zombie still has a /proc entry.
+	require.NoError(t, cmd.Process.Kill())
+	waitForExit([]int{pid}, 5*time.Second)
+	require.True(t, processExited(pid))
+	require.NoError(t, syscall.Kill(pid, 0))
+
+	require.Error(t, cmd.Wait())
+	require.True(t, processExited(pid))
+}
