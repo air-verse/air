@@ -11,6 +11,7 @@ require (
 	github.com/pelletier/go-toml v1.9.5
 	github.com/stretchr/testify v1.11.1
 	golang.org/x/sys v0.46.0
+	golang.org/x/text v0.3.7
 )
 
 require (
