@@ -190,6 +190,22 @@ func (e *Engine) watchConfiguredDirs() error {
 		}
 		seen[cleaned] = struct{}{}
 	}
+	// The walks skip directories left out by include_dir, exclude_dir or a leading dot,
+	// but an include_file there still has to be watched.
+	for _, file := range e.config.Build.IncludeFile {
+		path := filepath.Join(e.config.Root, file)
+		if _, ok := registered[path]; ok {
+			continue
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		// watchPath logs the error. One unreadable file must not keep air from starting.
+		if err := e.watchPath(path); err != nil {
+			continue
+		}
+		registered[path] = struct{}{}
+	}
 	return nil
 }
 
@@ -299,6 +315,11 @@ func (e *Engine) cacheFileChecksums(root string) error {
 		if !info.Mode().IsRegular() {
 			if e.isTmpDir(path) || e.isTestDataDir(path) || (path != root && isHiddenDirectory(path)) || e.isExcludeDir(path) {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
+				if !info.IsDir() {
+					// For a non-directory, such as a symlink named .env,
+					// SkipDir would skip the rest of its parent directory.
+					return nil
+				}
 				return filepath.SkipDir
 			}
 
@@ -430,8 +451,11 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 		return
 	}
 	// A rule can watch a directory the main build would have skipped.
-	// Keep the exclusion for unmatched files, including those in subdirectories.
+	// Unmatched files still follow the main build's directory filters.
 	if dir := filepath.Dir(filename); e.inRuleDir(dir) {
+		if included, _ := e.checkIncludeDir(dir); !included && !e.checkIncludeFile(filename) {
+			return
+		}
 		relDir := e.config.rel(dir)
 		for _, excluded := range e.config.Build.ExcludeDir {
 			if isSubPath(excluded, relDir) {
@@ -492,11 +516,14 @@ func (e *Engine) watchNewDir(ev fsnotify.Event) {
 
 // primeChecksum records a file's current checksum without waiting for any
 // in-flight write. Used when seeding the cache at startup, where nothing is
-// being written and every wait would be pure startup latency.
+// being written and every wait would be pure startup latency, and when flushing
+// events, where the build must not wait. An unreadable or empty file has no
+// stored checksum afterwards.
 func (e *Engine) primeChecksum(filename string) {
 	checksum, err := fileChecksum(filename)
 	if err != nil {
 		e.watcherDebug("can't cache checksum for %s: %v", e.config.rel(filename), err)
+		e.fileChecksums.forget(filename)
 		return
 	}
 	e.fileChecksums.updateFileChecksum(filename, checksum)
@@ -505,7 +532,10 @@ func (e *Engine) primeChecksum(filename string) {
 func (e *Engine) isModified(filename string) bool {
 	newChecksum, err := settledFileChecksum(filename)
 	if err != nil {
-		e.watcherDebug("can't determine if file was changed: %v - assuming it did without updating cache", err)
+		e.watcherDebug("can't determine if file was changed: %v - assuming it did", err)
+		// The next build sees a deleted or empty file. Forget the old checksum,
+		// so that restoring the same contents counts as a change.
+		e.fileChecksums.forget(filename)
 		return true
 	}
 
@@ -744,8 +774,13 @@ func (e *Engine) stopBinBeforeBuildIfNeeded(goos string) {
 func (e *Engine) flushEvents() {
 	for {
 		select {
-		case <-e.eventCh:
+		case event := <-e.eventCh:
 			e.mainDebug("flushing events")
+			// The next build includes this change, so its checksum must be stored
+			// too. Otherwise a later revert of the file looks unchanged.
+			if e.config.Build.ExcludeUnchanged {
+				e.primeChecksum(event.filename)
+			}
 		default:
 			return
 		}

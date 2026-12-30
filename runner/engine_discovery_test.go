@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -296,6 +297,90 @@ func (discoveryTestWatcher) Errors() <-chan error          { return nil }
 func (discoveryTestWatcher) Add(string) error              { return nil }
 func (discoveryTestWatcher) Remove(string) error           { return nil }
 func (discoveryTestWatcher) Close() error                  { return nil }
+
+func TestWatchConfiguredDirsIncludeFileInSkippedDir(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		file  string
+		build func(*cfgBuild)
+	}{
+		{name: "outside include_dir", file: "config/app.yaml", build: func(b *cfgBuild) { b.IncludeDir = []string{"cmd"} }},
+		{name: "in exclude_dir", file: "assets/app.yaml"},
+		{name: "in hidden dir", file: ".config/app.yaml"},
+	} {
+		for _, poll := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s poll=%v", tc.name, poll), func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.Mkdir(filepath.Join(root, "cmd"), 0o755))
+				path := filepath.Join(root, filepath.FromSlash(tc.file))
+				require.NoError(t, os.Mkdir(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+
+				cfg := defaultConfig()
+				cfg.Root = root
+				cfg.Build.Poll = poll
+				cfg.Build.IncludeFile = []string{filepath.FromSlash(tc.file)}
+				if tc.build != nil {
+					tc.build(&cfg.Build)
+				}
+				cfg.Build.normalizeIncludeDirs(root)
+
+				e, err := NewEngineWithConfig(&cfg, false)
+				require.NoError(t, err)
+				t.Cleanup(func() {
+					close(e.exitCh)
+					close(e.watcherStopCh)
+					require.Eventually(t, func() bool {
+						e.mu.RLock()
+						defer e.mu.RUnlock()
+						return e.watchers == 0
+					}, 3*time.Second, 10*time.Millisecond)
+					require.NoError(t, e.watcher.Close())
+				})
+				require.NoError(t, e.watchConfiguredDirs())
+
+				// A different size, so polling sees it even with coarse file timestamps.
+				require.NoError(t, os.WriteFile(path, []byte("v: 200\n"), 0o644))
+				select {
+				case event := <-e.eventCh:
+					require.Equal(t, path, event.filename)
+				case <-time.After(3 * time.Second):
+					t.Fatal("editing the include_file did not queue an event")
+				}
+			})
+		}
+	}
+}
+
+type failingFileWatcher struct {
+	discoveryTestWatcher
+	path string
+}
+
+func (w failingFileWatcher) Add(name string) error {
+	if name == w.path {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func TestWatchConfiguredDirsUnwatchableIncludeFileInSkippedDir(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "assets", "app.yaml")
+	require.NoError(t, os.Mkdir(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeFile = []string{filepath.Join("assets", "app.yaml")}
+	e, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	require.NoError(t, e.watcher.Close())
+	e.watcher = failingFileWatcher{path: path}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+
+	require.NoError(t, e.watchConfiguredDirs())
+}
 
 func TestCleanupRightAfterWatchPath(t *testing.T) {
 	cfg := defaultConfig()

@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -190,7 +191,16 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delHopByHopHeaders(req.Header)
-	req.Header.Set("X-Forwarded-For", r.RemoteAddr)
+	// X-Forwarded-For lists client IPs, so drop the port and keep any chain
+	// from proxies in front of air, the same way httputil.ReverseProxy does.
+	clientIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(clientIP); err == nil {
+		clientIP = host
+	}
+	if prior := req.Header.Values("X-Forwarded-For"); len(prior) > 0 {
+		clientIP = strings.Join(prior, ", ") + ", " + clientIP
+	}
+	req.Header.Set("X-Forwarded-For", clientIP)
 
 	// set the via header
 	viaHeaderValue := fmt.Sprintf("%s %s", r.Proto, r.Host)
@@ -218,6 +228,11 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 			break
+		}
+		if !canRetry(req.Method, err) {
+			startupTimer.Stop()
+			http.Error(w, fmt.Sprintf("proxy handler: request to app failed: %v", err), http.StatusInternalServerError)
+			return
 		}
 		time.Sleep(100 * time.Millisecond)
 		if req.Body, err = req.GetBody(); err != nil {
@@ -251,14 +266,14 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Determine if this is a streaming response
 	streaming := isStreamingResponse(resp)
 
-	// HEAD, 204 and 304 responses never carry a body, so there is no page to
-	// inject the script into even when they declare an HTML content type.
-	noBody := r.Method == http.MethodHead ||
+	// Bodyless responses have nothing to rewrite. Partial responses must keep
+	// their original bytes so that Content-Range still describes the body.
+	skipInjection := r.Method == http.MethodHead ||
 		resp.StatusCode == http.StatusNoContent ||
-		resp.StatusCode == http.StatusNotModified
+		resp.StatusCode == http.StatusNotModified ||
+		resp.StatusCode == http.StatusPartialContent
 
-	// Handle non-HTML responses
-	if noBody || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+	if skipInjection || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {
@@ -305,6 +320,22 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "proxy handler: unable to inject live reload script", http.StatusInternalServerError)
 			return
 		}
+	}
+}
+
+// canRetry reports whether a failed request can be sent to the app again. After
+// a dial error the app never received it. After any other error the app may have
+// already processed it, so only methods without side effects are sent again.
+func canRetry(method string, err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return true
+	default:
+		return false
 	}
 }
 

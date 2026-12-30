@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,6 +116,19 @@ func cleanRelPath(path string) string {
 		return path
 	}
 	return filepath.Clean(path)
+}
+
+// normalizeIncludeExts strips surrounding space and one leading dot from
+// include_ext entries in place, so ".go" matches the same files as "go".
+// The "*" wildcard is left alone.
+func normalizeIncludeExts(exts []string) {
+	for i, ext := range exts {
+		ext = strings.TrimSpace(ext)
+		if trimmed := strings.TrimPrefix(ext, "."); trimmed != extWildcard {
+			ext = trimmed
+		}
+		exts[i] = ext
+	}
 }
 
 func isSubPath(base, target string) bool {
@@ -342,9 +356,10 @@ func adaptToVariousPlatforms(c *Config) {
 		extName := ".exe"
 		originBin := c.Build.Bin
 
-		if 0 < len(c.Build.FullBin) {
-
-			if !strings.HasSuffix(c.Build.FullBin, extName) {
+		// Add .exe to the program, but not to an argument that follows it
+		fields := strings.Fields(c.Build.FullBin)
+		if len(fields) > 0 && !strings.Contains(strings.ToLower(c.Build.FullBin), extName) {
+			if last := fields[len(fields)-1]; last != "." && !strings.HasPrefix(last, "-") {
 				c.Build.FullBin += extName
 			}
 		}
@@ -378,7 +393,7 @@ func fileChecksum(filename string) (checksum string, err error) {
 
 	// If the file is empty, an editor might've been in the process of rewriting the file when we read it.
 	// This can happen often if editors are configured to run format after save.
-	// Instead of calculating a new checksum, we'll assume the file was unchanged, but return an error to force a rebuild anyway.
+	// Instead of calculating a checksum, return an error to force a rebuild.
 	if len(contents) == 0 {
 		return "", errEmptyFile
 	}
@@ -422,6 +437,13 @@ func (a *checksumMap) updateFileChecksum(filename, newChecksum string) (ok bool)
 	return false
 }
 
+// forget removes the checksum stored for the filename.
+func (a *checksumMap) forget(filename string) {
+	a.l.Lock()
+	defer a.l.Unlock()
+	delete(a.m, filename)
+}
+
 // TomlInfo is a struct for toml config file
 type TomlInfo struct {
 	fieldPath  string
@@ -451,6 +473,42 @@ func (t TomlInfo) changed() bool {
 		})
 	}
 	return given
+}
+
+// validateArgs rejects flag values that cannot be parsed as the type of the
+// config field they override. Flags are registered as strings, so without
+// this a typo such as --build.delay abc silently becomes 0 instead of an
+// error, the way the standard flag package reports a bad typed value.
+func validateArgs(args map[string]TomlInfo) error {
+	names := make([]string, 0, len(args))
+	for name := range args {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		info := args[name]
+		if !info.changed() {
+			continue
+		}
+		value := *info.Value
+		var err error
+		switch {
+		case info.field.Type == reflect.TypeFor[time.Duration]():
+			if _, err = time.ParseDuration(value); err != nil {
+				// a bare number is a millisecond count, see killDelay
+				_, err = strconv.ParseInt(value, 10, 64)
+			}
+		case info.field.Type.Kind() == reflect.Int:
+			_, err = strconv.Atoi(value)
+		case info.field.Type.Kind() == reflect.Bool:
+			_, err = strconv.ParseBool(value)
+		}
+		if err != nil {
+			return fmt.Errorf("invalid value %q for flag --%s: %w", value, name, err)
+		}
+	}
+	return nil
 }
 
 func setValue2Struct(v reflect.Value, fieldName string, value string) {
