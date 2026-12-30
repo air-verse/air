@@ -1848,6 +1848,43 @@ func TestRunBinDoesNotRerunWhileStopping(t *testing.T) {
 	}
 }
 
+func TestEngineLoadEnvFileKeepsPreviousValuesOnParseError(t *testing.T) {
+	for _, key := range []string{"AIR_TEST_MODE", "AIR_TEST_EXTRA"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	cfg.EnvFiles = []string{".env", ".env.local"}
+	engine, err := NewEngineWithConfig(&cfg, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.watcher.Close() })
+
+	base := filepath.Join(cfg.Root, ".env")
+	local := filepath.Join(cfg.Root, ".env.local")
+	require.NoError(t, os.WriteFile(base, []byte("AIR_TEST_MODE=base\n"), 0o644))
+	require.NoError(t, os.WriteFile(local, []byte("AIR_TEST_MODE=local\n"), 0o644))
+	engine.loadEnvFile()
+	require.Equal(t, "local", os.Getenv("AIR_TEST_MODE"))
+
+	// A broken override must not expose any part of the new base file.
+	require.NoError(t, os.WriteFile(base, []byte("AIR_TEST_MODE=partial\nAIR_TEST_EXTRA=temporary\n"), 0o644))
+	require.NoError(t, os.WriteFile(local, []byte(`AIR_TEST_MODE="unfinished`), 0o644))
+	engine.loadEnvFile()
+	assert.Equal(t, "local", os.Getenv("AIR_TEST_MODE"))
+	_, exists := os.LookupEnv("AIR_TEST_EXTRA")
+	assert.False(t, exists)
+
+	// Removing the extra key before the next successful load used to leave it set.
+	require.NoError(t, os.WriteFile(base, []byte("AIR_TEST_MODE=updated\n"), 0o644))
+	require.NoError(t, os.Remove(local))
+	engine.loadEnvFile()
+	assert.Equal(t, "updated", os.Getenv("AIR_TEST_MODE"))
+	_, exists = os.LookupEnv("AIR_TEST_EXTRA")
+	assert.False(t, exists)
+}
+
 func TestEngineLoadEnvFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	envPath := filepath.Join(tmpDir, ".env")

@@ -282,6 +282,8 @@ Air can automatically load environment variables from `.env` files before both b
 env_files = [".env.development", ".env"]
 ```
 
+If any file has a syntax error, Air keeps the previous environment for both the build and the app.
+
 ### Platform-specific build overrides
 
 You can override build settings per OS with `[build.windows]`, `[build.darwin]`, and `[build.linux]`. These blocks override the base `[build]` values when running on the matching platform. Only the following fields are supported in platform blocks: `pre_cmd`, `cmd`, `post_cmd`, `bin`, `entrypoint`, `full_bin`, `args_bin`.

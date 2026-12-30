@@ -282,6 +282,8 @@ entrypoint = [
 env_files = [".env.development", ".env"]
 ```
 
+如果任一檔案有語法錯誤，Air 會在建置和執行應用程式時繼續使用原本的環境變數。
+
 ### 依平台覆寫建置配置
 
 你可以用 `[build.windows]`、`[build.darwin]` 和 `[build.linux]` 依作業系統覆寫建置配置。在對應平台上執行時，這些區塊會覆寫 `[build]` 中的值。平台區塊中只支援下列欄位：`pre_cmd`、`cmd`、`post_cmd`、`bin`、`entrypoint`、`full_bin`、`args_bin`。

@@ -282,6 +282,8 @@ entrypoint = [
 env_files = [".env.development", ".env"]
 ```
 
+いずれかのファイルに構文エラーがある場合、Air はビルドとアプリの実行の両方で、それまでの環境変数を引き続き使用します。
+
 ### プラットフォームごとのビルド設定の上書き
 
 `[build.windows]`、`[build.darwin]`、`[build.linux]` を使うと、OS ごとにビルド設定を上書きできます。これらのブロックは、対応するプラットフォームで実行したときに `[build]` の値を上書きします。プラットフォームブロックでサポートされるのは次のフィールドのみです: `pre_cmd`、`cmd`、`post_cmd`、`bin`、`entrypoint`、`full_bin`、`args_bin`。
