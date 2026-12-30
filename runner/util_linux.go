@@ -6,12 +6,16 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
+
+// Leave room within stopBinGrace for signaling and waiting for the shell.
+const descendantExitTimeout = 3 * time.Second
 
 func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 	pid = cmd.Process.Pid
@@ -26,9 +30,10 @@ func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 	// If not using send_interrupt, just kill immediately
 	if !e.config.Build.SendInterrupt {
 		e.mainDebug("sending SIGKILL to process tree")
-		err = sendSignalToProcessTree(pid, syscall.SIGKILL)
+		killed, err := signalProcessTree(pid, syscall.SIGKILL)
 		<-done // Wait for process to exit
-		return
+		waitForExit(killed, descendantExitTimeout)
+		return pid, err
 	}
 
 	// Send SIGINT first to allow graceful shutdown
@@ -49,9 +54,10 @@ func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 	case <-time.After(killDelay):
 		// Timeout expired, need to force kill
 		e.mainDebug("kill delay expired, sending SIGKILL")
-		err = sendSignalToProcessTree(pid, syscall.SIGKILL)
+		killed, err := signalProcessTree(pid, syscall.SIGKILL)
 		<-done // Wait for process to exit after SIGKILL
-		return
+		waitForExit(killed, descendantExitTimeout)
+		return pid, err
 	}
 }
 
@@ -93,6 +99,12 @@ func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, 
 }
 
 func sendSignalToProcessTree(pid int, sig syscall.Signal) error {
+	_, err := signalProcessTree(pid, sig)
+	return err
+}
+
+// signalProcessTree signals pid and its descendants. It returns the descendants that were signaled.
+func signalProcessTree(pid int, sig syscall.Signal) ([]int, error) {
 	descendants, descendantsErr := collectDescendantPIDs(pid)
 	var errs []error
 
@@ -115,24 +127,57 @@ func sendSignalToProcessTree(pid int, sig syscall.Signal) error {
 	// Send signals to descendants concurrently for better performance
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var signaled []int
 	for _, child := range descendants {
 		wg.Add(1)
 		go func(childPID int) {
 			defer wg.Done()
-			if err := syscall.Kill(childPID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-				mu.Lock()
+			err := syscall.Kill(childPID, sig)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				signaled = append(signaled, childPID)
+			} else if !errors.Is(err, syscall.ESRCH) {
 				errs = append(errs, err)
-				mu.Unlock()
 			}
 		}(child)
 	}
 	wg.Wait()
 
 	if len(errs) == 0 && errors.Is(groupErr, syscall.ESRCH) && errors.Is(procErr, syscall.ESRCH) {
-		return syscall.ESRCH
+		return signaled, syscall.ESRCH
 	}
 
-	return errors.Join(errs...)
+	return signaled, errors.Join(errs...)
+}
+
+// waitForExit makes a best-effort wait for signaled descendants to release their ports.
+// We cannot use wait(2) for grandchildren. The /proc snapshot can miss processes, and
+// unreadable entries or a timeout can end the wait while a port is still in use.
+func waitForExit(pids []int, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for _, pid := range pids {
+		for !processExited(pid) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// Treat unreadable PIDs and zombies with no remaining worker threads as exited.
+// A zombie may never be reaped, but live threads can still hold its files open.
+func processExited(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	// The state follows the command name, which is in parentheses and may contain any character.
+	stat := string(data)
+	state := strings.TrimSpace(stat[strings.LastIndex(stat, ")")+1:])
+	if !strings.HasPrefix(state, "Z") && !strings.HasPrefix(state, "X") {
+		return false
+	}
+	threads, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	return err != nil || len(threads) <= 1
 }
 
 func collectDescendantPIDs(pid int) ([]int, error) {
@@ -164,21 +209,32 @@ func collectDescendantPIDs(pid int) ([]int, error) {
 	return allChildren, errors.Join(errs...)
 }
 
+// readChildPIDs returns the children of every thread of pid. The kernel lists a child under the
+// thread that forked it, which for a Go program such as dlv can be any thread.
 func readChildPIDs(pid int) ([]int, error) {
-	path := fmt.Sprintf("/proc/%d/task/%d/children", pid, pid)
-	data, err := os.ReadFile(path)
+	taskDir := fmt.Sprintf("/proc/%d/task", pid)
+	threads, err := os.ReadDir(taskDir)
 	if err != nil {
 		return nil, err
 	}
 
-	fields := strings.Fields(string(data))
-	children := make([]int, 0, len(fields))
-	for _, field := range fields {
-		childPID, err := strconv.Atoi(field)
+	var children []int
+	for _, thread := range threads {
+		data, err := os.ReadFile(filepath.Join(taskDir, thread.Name(), "children"))
 		if err != nil {
-			continue
+			// The thread may have exited since it was listed.
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			return nil, err
 		}
-		children = append(children, childPID)
+		for _, field := range strings.Fields(string(data)) {
+			childPID, err := strconv.Atoi(field)
+			if err != nil {
+				continue
+			}
+			children = append(children, childPID)
+		}
 	}
 
 	return children, nil

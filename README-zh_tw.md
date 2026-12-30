@@ -61,7 +61,7 @@ Air 是一個用於開發 Go 應用的自動重新編譯執行命令列工具。
 
 ### 使用 `go install`（推薦）
 
-需要使用 go 1.25 或更高版本：
+需要使用 go 1.26 或更高版本：
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### 使用 `go get -tool`（安裝到專案中）
 
-需要使用 go 1.25 或更高版本：
+需要使用 go 1.26 或更高版本：
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -216,6 +216,10 @@ air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 
 啟用 `--build.send_interrupt` 後，`--build.kill_delay` 可以使用毫秒數或 Go 時間長度字串。例如，`1500` 和 `1.5s` 都會給程序 1.5 秒的結束時間。負值視為零。
 
+在 Linux 上，Air 送出 `SIGKILL` 後，會等待它找到並成功送出訊號的後代程序結束，總共最多等待 3 秒。Air 只能盡力檢查。如果遺漏了程序或等待逾時，下次啟動時連接埠可能仍被占用。如果 shell 收到 `SIGINT` 後結束，Air 會略過這個步驟。
+
+同時啟用 `--build.follow_symlink` 和 `--build.exclude_unchanged` 時，即使符號連結指回專案根目錄，Air 在啟動時也只會為每個目錄註冊一次監視。
+
 對於需要輸入列表的參數，可以使用逗號將項目分隔：
 
 ```shell
@@ -320,7 +324,7 @@ include_ext = ["templ"]
 cmd = "templ generate"
 ```
 
-被規則比對到的檔案只會執行該規則的 `cmd`，絕不會觸發重新建置，即使它同時也符合主要建置的監視條件。規則涉及的目錄即使寫在 `exclude_dir` 裡也依然會被監視。在這些被排除的目錄及其子目錄中，修改不符合任何規則的檔案也不會觸發主要建置。如果規則的命令產生了主要建置正在監視的檔案（例如 `templ generate` 產生 `.go` 檔案），重新建置自然會隨之觸發。
+被規則比對到的檔案只會執行該規則的 `cmd`，絕不會觸發重新建置，即使它同時也符合主要建置的監視條件。規則涉及的目錄即使寫在 `exclude_dir` 裡也依然會被監視。規則的 `include_file` 中列出的檔案，只要在 Air 啟動時已存在，也同樣會被監視。在這些被排除的目錄及其子目錄中，修改不符合任何規則的檔案也不會觸發主要建置。如果規則的命令產生了主要建置正在監視的檔案（例如 `templ generate` 產生 `.go` 檔案），重新建置自然會隨之觸發。
 
 規則的 `include_dir` 不會擴大主要建置的 `include_dir` 範圍。例如，如果主要建置只監視 `backend`，修改 `web/app.js` 仍會觸發 `assets` 規則，但修改 `web/index.html` 不會重新建置應用程式。
 
@@ -342,7 +346,7 @@ proxy_port = 8090
 app_port = 8080
 ```
 
-照常啟動 `air`，然後在瀏覽器中開啟 `http://127.0.0.1:8090`，而不是應用自己的連接埠。請求會被轉發到 `app_port`，同時 Air 會在 HTML 回應的 `</body>` 標籤前注入一小段腳本；建置完成後，這段腳本就會重新載入頁面。為了維持位元組範圍不變，代理不會將腳本注入 `206 Partial Content` 回應。
+照常啟動 `air`，然後在瀏覽器中開啟 `http://127.0.0.1:8090`，而不是應用自己的連接埠。請求會被轉發到 `app_port`，同時 Air 會在 HTML 頁面的 `</body>` 標籤前注入一小段腳本。建置完成後，這段腳本就會重新載入頁面。Air 會原樣轉送 `206 Partial Content` 回應和標有 `Content-Disposition: attachment` 的下載檔案。
 
 代理現在預設只監聽 `127.0.0.1`。如果之前透過 Docker 連接埠對應或區域網路存取代理，請設定 `bind = "0.0.0.0"` 或傳入 `-proxy.bind 0.0.0.0` 來監聽所有 IPv4 介面。請僅允許受信任的用戶端存取。任何能連線到代理的人都可以向應用程式傳送請求，並接收即時重新載入事件。啟用 `build.stop_on_error = true` 時，事件還會包含建置錯誤。
 
@@ -432,8 +436,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# 選擇你想要的版本，>= 1.25
-FROM golang:1.25-alpine
+# 選擇你想要的版本，>= 1.26
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -493,7 +497,7 @@ export PATH=$PATH:$(go env GOPATH)/bin <---- Confirm this line in you profile!!!
 
 ## 開發
 
-請注意：目前需要 Go 1.25+（請參考 `go.mod`）。
+請注意：目前需要 Go 1.26+（請參考 `go.mod`）。
 
 ```shell
 # Fork this project

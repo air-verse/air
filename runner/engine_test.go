@@ -1800,6 +1800,54 @@ func TestRunBinRegistersBinBeforeReturning(t *testing.T) {
 	e.stopBin()
 }
 
+func TestRunBinDoesNotRerunWhileStopping(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX sleep command")
+	}
+
+	e := Engine{config: &Config{}}
+	e.config.Log.Silent = true
+	e.config.Build.Bin = "exec sleep 5"
+	e.config.Build.Rerun = true
+	e.config.Build.RerunDelay = 1
+
+	// Hold shutdown open after the shell exits, as Linux does while waiting for descendants.
+	exited := make(chan struct{})
+	release := make(chan struct{})
+	require.NoError(t, e.runBinWithKill(func(cmd *exec.Cmd) (int, error) {
+		pid, err := e.killCmd(cmd)
+		close(exited)
+		<-release
+		return pid, err
+	}))
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		e.stopBin()
+	}()
+	defer func() {
+		close(release)
+		<-stopped
+	}()
+
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the shell to exit")
+	}
+	assert.Never(t, func() bool {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		return e.binStopCh != nil
+	}, 200*time.Millisecond, 5*time.Millisecond, "started another bin during shutdown")
+	select {
+	case <-stopped:
+		t.Fatal("stopBin returned before the descendant wait finished")
+	default:
+	}
+}
+
 func TestEngineLoadEnvFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	envPath := filepath.Join(tmpDir, ".env")
@@ -1851,4 +1899,35 @@ TEST_GLOBAL_VAR=still_overridden
 
 	assert.Equal(t, "final_value", os.Getenv("TEST_VAR1"), "TEST_VAR1 should be final")
 	assert.Equal(t, originalValue, os.Getenv("TEST_GLOBAL_VAR"), "TEST_GLOBAL_VAR should be restored to original value")
+}
+
+func TestRunBinPassesEntrypointArgumentsVerbatim(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("uses POSIX shell script")
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args.txt")
+	script := filepath.Join(dir, "dump args.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$AIR_ARGS_OUT\"\nsleep 30\n"), 0o755))
+	t.Setenv("AIR_ARGS_OUT", out)
+
+	cfg := defaultConfig()
+	cfg.Root = dir
+	cfg.Log.Silent = true
+	cfg.Build.Entrypoint = entrypoint{script, "hello world", "$HOME", "it's"}
+	cfg.Build.ArgsBin = []string{"from args_bin", "plain"}
+
+	e, err := NewEngineWithConfig(&cfg, true)
+	require.NoError(t, err)
+	require.NoError(t, e.runBin())
+	defer e.stopBin()
+
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(out)
+		return statErr == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "hello world\n$HOME\nit's\nfrom args_bin\nplain\n", string(data))
 }

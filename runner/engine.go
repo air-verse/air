@@ -53,6 +53,9 @@ type Engine struct {
 	mu            sync.RWMutex
 	watchers      uint
 	fileChecksums *checksumMap
+	// ownWatchRuleFiles holds the rule include_file paths that are watched as single files, because
+	// their directory is not watched. They have to be rewatched after an atomic editor save.
+	ownWatchRuleFiles sync.Map
 
 	ll sync.Mutex // lock for logger
 
@@ -166,10 +169,8 @@ func (e *Engine) watchConfiguredDirs() error {
 	}
 
 	seen := make(map[string]struct{}, len(targets))
-	// registered holds every path the startup walks have handed to the watcher so far. A rule's
-	// include_dir usually sits inside the root, so the root walk has already registered it, and the
-	// polling watcher rejects a second Add of the same path ("watch exists").
-	registered := make(map[string]struct{})
+	// Startup walks and their concurrent checksum scans share one set of watches.
+	registered := &sync.Map{}
 	for _, target := range targets {
 		if target.path == "" {
 			continue
@@ -191,20 +192,32 @@ func (e *Engine) watchConfiguredDirs() error {
 		seen[cleaned] = struct{}{}
 	}
 	// The walks skip directories left out by include_dir, exclude_dir or a leading dot,
-	// but an include_file there still has to be watched.
+	// but an include_file there still has to be watched, for the main build and for rules.
+	files := make([]string, 0, len(e.config.Build.IncludeFile))
 	for _, file := range e.config.Build.IncludeFile {
-		path := filepath.Join(e.config.Root, file)
-		if _, ok := registered[path]; ok {
+		files = append(files, filepath.Join(e.config.Root, file))
+	}
+	for i := range e.config.Build.Rules {
+		rule := &e.config.Build.Rules[i]
+		for _, file := range rule.IncludeFile {
+			path := filepath.Join(e.config.Root, file)
+			// A watched directory already reports the file.
+			if _, ok := registered.Load(filepath.Dir(path)); ok || !e.ruleMatches(rule, path) {
+				continue
+			}
+			e.ownWatchRuleFiles.Store(path, struct{}{})
+			files = append(files, path)
+		}
+	}
+	for _, path := range files {
+		if _, ok := registered.Load(path); ok {
 			continue
 		}
 		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		// watchPath logs the error. One unreadable file must not keep air from starting.
-		if err := e.watchPath(path); err != nil {
-			continue
-		}
-		registered[path] = struct{}{}
+		_ = e.watchPath(path, registered)
 	}
 	return nil
 }
@@ -214,42 +227,16 @@ func (e *Engine) watching(root string) error {
 }
 
 func (e *Engine) watchTree(root string, onFile func(string)) error {
-	return e.watchTreeUnique(root, onFile, nil)
+	return e.watchTreeUnique(root, onFile, &sync.Map{})
 }
 
-// watchTreeUnique is watchTree for the startup walks of watchConfiguredDirs. When registered is
-// not nil it holds the paths earlier startup walks already handed to the watcher: those are not
-// added again (the polling watcher rejects a second Add of the same path), but the walk still
-// descends into them. Every path it does add is recorded in registered. watchNewDir goes through
-// watchTree, which passes nil, so directories created while air runs are handled as before.
-func (e *Engine) watchTreeUnique(root string, onFile func(string), registered map[string]struct{}) error {
-	watch := func(path string) error {
-		if _, ok := registered[path]; ok {
-			return nil
-		}
-		if err := e.watchPath(path); err != nil {
-			// Already watched (e.g. a restored include_dir whose root watch
-			// was kept): not an error, and the walk must continue past it
-			// so nested directories added meanwhile get their own watch.
-			if errors.Is(err, filenotify.ErrWatchExists) {
-				if registered != nil {
-					registered[path] = struct{}{}
-				}
-				return nil
-			}
-			return err
-		}
-		if registered != nil {
-			registered[path] = struct{}{}
-		}
-		return nil
-	}
+func (e *Engine) watchTreeUnique(root string, onFile func(string), registered *sync.Map) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
 		// NOTE: path is absolute
 		if info != nil && !info.IsDir() {
 			explicit := e.checkIncludeFile(path)
 			if explicit {
-				if err := watch(path); err != nil {
+				if err := e.watchPath(path, registered); err != nil {
 					return err
 				}
 			}
@@ -293,14 +280,14 @@ func (e *Engine) watchTreeUnique(root string, onFile func(string), registered ma
 			return filepath.SkipDir
 		}
 		if isIn {
-			return watch(path)
+			return e.watchPath(path, registered)
 		}
 		return nil
 	})
 }
 
 // cacheFileChecksums calculates and stores checksums for each non-excluded file it finds from root.
-func (e *Engine) cacheFileChecksums(root string) error {
+func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			if info == nil {
@@ -334,10 +321,7 @@ func (e *Engine) cacheFileChecksums(root string) error {
 					return err
 				}
 				if linkInfo.IsDir() {
-					err = e.watchPath(link)
-					if err != nil {
-						return err
-					}
+					return e.watchPath(link, registered)
 				}
 				return nil
 			}
@@ -381,11 +365,19 @@ func (e *Engine) rewatchFile(name string) {
 
 }
 
-func (e *Engine) watchPath(path string) error {
+func (e *Engine) watchPath(path string, registered *sync.Map) error {
+	// A symlink can lead a checksum scan back to its starting directory.
+	// Claim the path before starting another scan, even if the watcher accepts duplicates.
+	if _, loaded := registered.LoadOrStore(path, struct{}{}); loaded {
+		return nil
+	}
 	if err := e.watcher.Add(path); err != nil {
-		if !errors.Is(err, filenotify.ErrWatchExists) {
-			e.watcherLog("failed to watch %s, error: %s", path, err.Error())
+		// Keep walking a restored directory so its new children get watches too.
+		if errors.Is(err, filenotify.ErrWatchExists) {
+			return nil
 		}
+		registered.Delete(path)
+		e.watcherLog("failed to watch %s, error: %s", path, err.Error())
 		return err
 	}
 	e.watcherLog("watching %s", e.config.rel(path))
@@ -401,7 +393,7 @@ func (e *Engine) watchPath(path string) error {
 		}()
 
 		if e.config.Build.ExcludeUnchanged {
-			err := e.cacheFileChecksums(path)
+			err := e.cacheFileChecksums(path, registered)
 			if err != nil {
 				e.watcherLog("error building checksum cache: %v", err)
 			}
@@ -440,6 +432,9 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 	// discovered when a newly watched directory already contains them.
 	if idx := e.matchRuleIndex(filename); idx >= 0 {
 		e.watcherDebug("%s matches rule %s", e.config.rel(filename), e.config.Build.Rules[idx].Name)
+		if _, ok := e.ownWatchRuleFiles.Load(filename); ok && rewatch {
+			go e.rewatchFile(filename)
+		}
 		select {
 		case e.ruleEventChs[idx] <- filename:
 		default:
@@ -904,6 +899,10 @@ func (e *Engine) runPostCmd() error {
 }
 
 func (e *Engine) runBin() error {
+	return e.runBinWithKill(e.killCmd)
+}
+
+func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 	// killFunc returns a chan of chan of int that should be used to shutdown the bin currently being run
 	// The chan int that is passed in will be used to signal completion of the shutdown
 	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
@@ -918,10 +917,10 @@ func (e *Engine) runBin() error {
 
 			select {
 			case closer = <-shutdown:
-				// stopBin has been called from start or cleanup
-				// defer the signalling of shutdown completion before attempting to kill further down
+				// The shell can exit while killCmd is still waiting for descendants.
+				// Cancel reruns now, but acknowledge shutdown only after killCmd returns.
+				close(killCh)
 				defer close(closer)
-				defer close(killCh)
 			case <-processExit:
 				// the process is exited, return
 				e.withLock(func() {
@@ -938,7 +937,7 @@ func (e *Engine) runBin() error {
 
 			e.mainDebug("trying to kill pid %d, cmd %+v", cmd.Process.Pid, cmd.Args)
 
-			pid, err := e.killCmd(cmd)
+			pid, err := killCmd(cmd)
 			if err != nil {
 				e.mainDebug("failed to kill PID %d, error: %s", pid, err.Error())
 				if cmd.ProcessState != nil && !cmd.ProcessState.Exited() {
@@ -956,13 +955,15 @@ func (e *Engine) runBin() error {
 
 	e.runnerLog("running...")
 
-	// control killFunc should be kill or not
 	killCh := make(chan struct{})
 	// startBin starts the bin and registers its killFunc before returning, so a stopBin that follows
 	// runBin always finds the bin to stop.
 	startBin := func() (*exec.Cmd, chan struct{}, bool) {
 		formattedBin := formatPath(e.config.runnerBin())
 		command := strings.Join(append([]string{formattedBin}, e.runArgs...), " ")
+		if len(e.config.Build.Entrypoint) > 0 && len(e.config.Build.FullBin) == 0 {
+			command = entrypointCommand(e.config.runnerBin(), e.runArgs...)
+		}
 		cmd, stdout, stderr, err := e.startCmd(command)
 		if err != nil {
 			e.mainLog("failed to start %s, error: %s", e.config.rel(e.config.binPath()), err.Error())

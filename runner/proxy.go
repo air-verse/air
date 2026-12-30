@@ -266,12 +266,15 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Determine if this is a streaming response
 	streaming := isStreamingResponse(resp)
 
-	// Bodyless responses have nothing to rewrite. Partial responses must keep
-	// their original bytes so that Content-Range still describes the body.
+	disposition, _, _ := strings.Cut(resp.Header.Get("Content-Disposition"), ";")
+
+	// Bodyless responses have nothing to rewrite. Preserve the original bytes
+	// for downloads and for partial responses described by Content-Range.
 	skipInjection := r.Method == http.MethodHead ||
 		resp.StatusCode == http.StatusNoContent ||
 		resp.StatusCode == http.StatusNotModified ||
-		resp.StatusCode == http.StatusPartialContent
+		resp.StatusCode == http.StatusPartialContent ||
+		strings.EqualFold(strings.TrimSpace(disposition), "attachment")
 
 	if skipInjection || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses

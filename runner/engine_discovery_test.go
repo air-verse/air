@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/air-verse/air/internal/filenotify"
@@ -98,6 +100,59 @@ func TestWatchTreeHiddenRootDirectory(t *testing.T) {
 	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
 }
 
+func TestWatchConfiguredDirsSymlinkCycle(t *testing.T) {
+	for _, tc := range []struct {
+		root string
+		self bool
+	}{
+		{root: "app"},
+		{root: ".myproject", self: true},
+	} {
+		t.Run(tc.root, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			root := filepath.Join(base, tc.root)
+			require.NoError(t, os.Mkdir(root, 0o755))
+			want := []string{root}
+			target := root
+			if !tc.self {
+				target = filepath.Join(base, ".shared")
+				require.NoError(t, os.Mkdir(target, 0o755))
+				if err := os.Symlink(target, filepath.Join(root, "shared")); err != nil {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+				want = append(want, target)
+			}
+			if err := os.Symlink(root, filepath.Join(target, "back")); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			// The checksum walk must continue past the link back to the root.
+			file := filepath.Join(target, "main.go")
+			writeFile(t, file, "package main\n")
+
+			cfg := defaultConfig()
+			cfg.Root = root
+			cfg.Build.FollowSymlink = true
+			cfg.Build.ExcludeUnchanged = true
+			cfg.Log.Silent = true
+			synctest.Test(t, func(t *testing.T) {
+				w := &uniqueAddTestWatcher{}
+				e := &Engine{
+					config:        &cfg,
+					watcher:       w,
+					watcherStopCh: make(chan bool),
+					fileChecksums: &checksumMap{m: make(map[string]string)},
+				}
+				defer close(e.watcherStopCh)
+				require.NoError(t, e.watchConfiguredDirs())
+				synctest.Wait()
+				require.ElementsMatch(t, want, w.added)
+				require.Contains(t, e.fileChecksums.m, file)
+			})
+		})
+	}
+}
+
 // A rule's include_dir inside the root is registered by the root walk. Walking it again as a
 // rule target must not Add it a second time: the polling watcher rejects that and startup fails
 // with "watch exists".
@@ -171,7 +226,7 @@ func TestWatchNewDirStaleRemoveKeepsPollingWatch(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external))
+	require.NoError(t, e.watchPath(external, &sync.Map{}))
 
 	// The directory exists again by the time the Remove event is handled.
 	e.watchNewDir(fsnotify.Event{Name: external, Op: fsnotify.Remove})
@@ -209,7 +264,7 @@ func TestWatchTreeContinuesPastAlreadyWatchedDir(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external))
+	require.NoError(t, e.watchPath(external, &sync.Map{}))
 
 	// nested/ appears while the directory is away; the restored tree is then
 	// walked again on the next Create event.
@@ -246,6 +301,7 @@ func (w *uniqueAddTestWatcher) Errors() <-chan error {
 func (w *uniqueAddTestWatcher) Add(name string) error {
 	for _, p := range w.added {
 		if p == name {
+			w.added = append(w.added, name)
 			return filenotify.ErrWatchExists
 		}
 	}
@@ -339,7 +395,7 @@ func startClosingTestWatcher(t *testing.T) (*Engine, *closingTestWatcher) {
 	}
 
 	t.Cleanup(func() { close(e.watcherStopCh) })
-	require.NoError(t, e.watchPath(cfg.Root))
+	require.NoError(t, e.watchPath(cfg.Root, &sync.Map{}))
 	return e, w
 }
 
@@ -464,4 +520,118 @@ func TestWatchConfiguredDirsUnwatchableIncludeFileInSkippedDir(t *testing.T) {
 	t.Cleanup(func() { close(e.watcherStopCh) })
 
 	require.NoError(t, e.watchConfiguredDirs())
+}
+
+func TestWatchConfiguredDirsRuleIncludeFileInSkippedDir(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		file  string
+		build func(*cfgBuild)
+	}{
+		{name: "outside include_dir", file: "api/openapi.yaml", build: func(b *cfgBuild) { b.IncludeDir = []string{"cmd"} }},
+		{name: "in exclude_dir", file: "assets/openapi.yaml"},
+		{name: "in hidden dir", file: ".config/openapi.yaml"},
+	} {
+		for _, poll := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s poll=%v", tc.name, poll), func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.Mkdir(filepath.Join(root, "cmd"), 0o755))
+				path := filepath.Join(root, filepath.FromSlash(tc.file))
+				require.NoError(t, os.Mkdir(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+
+				cfg := defaultConfig()
+				cfg.Root = root
+				cfg.Build.Poll = poll
+				cfg.Build.Rules = []cfgRule{{Cmd: "unused", IncludeFile: []string{tc.file}}}
+				if tc.build != nil {
+					tc.build(&cfg.Build)
+				}
+				cfg.Build.normalizeIncludeDirs(root)
+				require.NoError(t, cfg.Build.normalizeRules(root))
+
+				e, err := NewEngineWithConfig(&cfg, false)
+				require.NoError(t, err)
+				t.Cleanup(func() {
+					close(e.exitCh)
+					close(e.watcherStopCh)
+					// Closing the watcher under a running watch goroutine panics it.
+					require.Eventually(t, func() bool {
+						e.mu.RLock()
+						defer e.mu.RUnlock()
+						return e.watchers == 0
+					}, 3*time.Second, 10*time.Millisecond)
+					require.NoError(t, e.watcher.Close())
+				})
+				require.NoError(t, e.watchConfiguredDirs())
+
+				// A different size, so polling sees it even with coarse file timestamps.
+				require.NoError(t, os.WriteFile(path, []byte("v: 200\n"), 0o644))
+				select {
+				case filename := <-e.ruleEventChs[0]:
+					require.Equal(t, path, filename)
+				case <-time.After(3 * time.Second):
+					t.Fatal("editing the rule's include_file did not queue an event")
+				}
+			})
+		}
+	}
+}
+
+func TestWatchConfiguredDirsRuleIncludeFileWatches(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"docs/api.yaml", "assets/api.yaml", "assets/skip.yaml", "assets/other.yaml"} {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+	}
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{
+		{Cmd: "unused", IncludeFile: []string{"docs/api.yaml", "assets/api.yaml", "assets/skip.yaml", "assets/missing.yaml"}, ExcludeRegex: []string{`skip\.yaml$`}},
+		// other.yaml is not under this rule's include_dir, so the rule never matches it.
+		{Cmd: "unused", IncludeDir: []string{"docs"}, IncludeFile: []string{"assets/other.yaml"}},
+	}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+
+	w := notifyAddWatcher{added: make(chan string, 10)}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		ruleEventChs:  []chan string{make(chan string, 5), make(chan string, 5)},
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+	require.NoError(t, e.watchConfiguredDirs())
+	var added []string
+	for len(w.added) > 0 {
+		added = append(added, <-w.added)
+	}
+
+	// docs is watched as a directory, so its file needs no watch of its own.
+	file := filepath.Join(root, "assets", "api.yaml")
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "docs"), file}, added)
+
+	// An atomic save replaces the file and ends its own watch, so it has to be added again.
+	e.queueFileEvent(file, true, false)
+	require.Equal(t, file, <-e.ruleEventChs[0])
+	select {
+	case path := <-w.added:
+		require.Equal(t, file, path)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the rule's include_file was not watched again")
+	}
+}
+
+// notifyAddWatcher sends every path registered with Add to added.
+type notifyAddWatcher struct {
+	discoveryTestWatcher
+	added chan string
+}
+
+func (w notifyAddWatcher) Add(name string) error {
+	w.added <- name
+	return nil
 }

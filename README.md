@@ -61,7 +61,7 @@ Air is a live-reloading command line utility for developing Go applications. Run
 
 ### Via `go install` (recommended)
 
-With go 1.25 or higher:
+With go 1.26 or higher:
 
 ```shell
 go install github.com/air-verse/air@latest
@@ -75,7 +75,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ### Via `go get -tool` (project install)
 
-With go 1.25 or higher:
+With go 1.26 or higher:
 
 ```shell
 go get -tool github.com/air-verse/air@latest
@@ -216,6 +216,10 @@ air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 
 With `--build.send_interrupt` enabled, `--build.kill_delay` accepts milliseconds or a Go duration. For example, `1500` and `1.5s` both allow the process 1.5 seconds to exit. Negative values are treated as zero.
 
+On Linux, after sending `SIGKILL`, Air waits up to 3 seconds in total for the descendants it found and signaled to exit. This is a best-effort check. A missed process or a timeout can leave a port in use when the next run starts. If the shell exits after `SIGINT`, Air skips this wait.
+
+With `--build.follow_symlink` and `--build.exclude_unchanged` enabled, Air watches each directory once at startup, even if a symlink points back to the project root.
+
 Use a comma to separate items for arguments that take a list as input:
 
 ```shell
@@ -320,7 +324,7 @@ include_ext = ["templ"]
 cmd = "templ generate"
 ```
 
-A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
+A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. So are the files a rule names in `include_file`, if they exist when Air starts. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
 
 A rule's `include_dir` does not expand the main build's `include_dir`. For example, if the main build only watches `backend`, the `assets` rule still runs for `web/app.js`, but editing `web/index.html` does not rebuild the app.
 
@@ -342,7 +346,7 @@ proxy_port = 8090
 app_port = 8080
 ```
 
-Start `air` as usual and open `http://127.0.0.1:8090` instead of your app's own port. Requests are forwarded to `app_port`, and Air injects a tiny script before the `</body>` tag of HTML responses; when a rebuild finishes, the script reloads the page. The proxy does not inject the script into `206 Partial Content` responses, so byte ranges remain intact.
+Start `air` as usual and open `http://127.0.0.1:8090` instead of your app's own port. Requests are forwarded to `app_port`, and Air injects a tiny script before the `</body>` tag of HTML pages. When a rebuild finishes, the script reloads the page. Air leaves `206 Partial Content` responses and downloads marked with `Content-Disposition: attachment` unchanged.
 
 The proxy now listens only on `127.0.0.1` by default. If you relied on the previous behavior for Docker port publishing or LAN access, set `bind = "0.0.0.0"` or pass `-proxy.bind 0.0.0.0` to listen on all IPv4 interfaces. Restrict access to trusted clients. Anyone who can reach the proxy can send requests to your app and receive live-reload events, including build errors when `build.stop_on_error = true`.
 
@@ -432,8 +436,8 @@ services:
 `Dockerfile`
 
 ```Dockerfile
-# Choose whatever you want, version >= 1.25
-FROM golang:1.25-alpine
+# Choose whatever you want, version >= 1.26
+FROM golang:1.26-alpine
 
 WORKDIR /app
 
@@ -493,7 +497,7 @@ Enable the proxy — see [Proxy: reload the browser automatically](#proxy-reload
 
 ## Development
 
-Please note that it requires Go 1.25+ (see `go.mod`).
+Please note that it requires Go 1.26+ (see `go.mod`).
 
 ```shell
 # Fork this project
