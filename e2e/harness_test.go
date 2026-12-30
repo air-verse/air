@@ -57,6 +57,19 @@ type airProcess struct {
 	stop   func()
 }
 
+// Parallel Air processes can race to rename the same coverage metadata
+// file on Windows. Give each one its own directory until TestMain merges them.
+func airEnv(t *testing.T, env []string) []string {
+	t.Helper()
+	env = append(os.Environ(), env...)
+	if os.Getenv("GOCOVERDIR") != "" {
+		dir, err := os.MkdirTemp(filepath.Dir(airBin), "cov-")
+		require.NoError(t, err)
+		env = append(env, "GOCOVERDIR="+dir)
+	}
+	return env
+}
+
 // startAir starts air in dir and stops it when the test ends. On failure the
 // full air output is logged to make CI failures debuggable.
 func startAir(t *testing.T, dir string, env []string, args ...string) *airProcess {
@@ -64,7 +77,7 @@ func startAir(t *testing.T, dir string, env []string, args ...string) *airProces
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, airBin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = airEnv(t, env)
 	out, stdout, stderr := &syncBuffer{}, &syncBuffer{}, &syncBuffer{}
 	cmd.Stdout = io.MultiWriter(out, stdout)
 	cmd.Stderr = io.MultiWriter(out, stderr)
@@ -99,7 +112,7 @@ func runAir(t *testing.T, dir string, env []string, args ...string) airResult {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, airBin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = airEnv(t, env)
 	cmd.WaitDelay = stopTimeout
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

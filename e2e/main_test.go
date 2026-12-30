@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -35,7 +36,8 @@ func run(m *testing.M) int {
 		airBin += ".exe"
 	}
 	args := []string{"build", "-o", airBin}
-	if os.Getenv("GOCOVERDIR") != "" {
+	coverDir := os.Getenv("GOCOVERDIR")
+	if coverDir != "" {
 		// Instrument Air itself so child processes report their own coverage.
 		args = append(args, "-cover", "-covermode=atomic")
 	}
@@ -47,13 +49,22 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "build air: %v\n", err)
 		return 1
 	}
-	if os.Getenv("GOCOVERDIR") != "" {
-		// Write the shared coverage metadata file before parallel tests start.
-		// Later processes reuse it; on Windows, racing to create it fails.
-		if out, err := exec.Command(airBin, "-v").CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "write coverage metadata: %v\n%s", err, out)
+	code := m.Run()
+	if code != 0 || coverDir == "" {
+		return code
+	}
+
+	dirs, err := filepath.Glob(filepath.Join(dir, "cov-*"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "find coverage directories: %v\n", err)
+		return 1
+	}
+	if len(dirs) > 0 {
+		merge := exec.Command("go", "tool", "covdata", "merge", "-i="+strings.Join(dirs, ","), "-o="+coverDir)
+		if out, err := merge.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "merge coverage: %v\n%s", err, out)
 			return 1
 		}
 	}
-	return m.Run()
+	return 0
 }
