@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,4 +83,91 @@ func Test_sendSignalToProcessTree_ConcurrentSignalSending(t *testing.T) {
 			t.Fatalf("process should be killed %v", line)
 		}
 	}
+}
+
+// Test_readChildPIDs_NonMainThread tests that a child forked by a non-main thread is found. dlv
+// starts the debugged program that way, in its own process group, so missing it leaves an orphan.
+func Test_readChildPIDs_NonMainThread(t *testing.T) {
+	started := make(chan *exec.Cmd)
+	var startLocked func()
+	startLocked = func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if syscall.Gettid() == os.Getpid() {
+			// This goroutine occupies the main thread, so a new one must run on another thread.
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				startLocked()
+			}()
+			<-done
+			return
+		}
+		cmd := exec.Command("sleep", "60")
+		if err := cmd.Start(); err != nil {
+			t.Errorf("failed to start command: %v", err)
+			cmd = nil
+		}
+		started <- cmd
+		// Keep the thread alive until the test has looked up its child.
+		<-started
+	}
+	go startLocked()
+
+	cmd := <-started
+	defer close(started)
+	require.NotNil(t, cmd)
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+
+	children, err := readChildPIDs(os.Getpid())
+	require.NoError(t, err)
+	require.Contains(t, children, cmd.Process.Pid)
+}
+
+func Test_killCmd_WaitsForDescendants(t *testing.T) {
+	// Every sleep inherits the listener. The port stays busy until the last copy closes.
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	file, err := listener.File()
+	require.NoError(t, listener.Close())
+	require.NoError(t, err)
+
+	e := Engine{config: &Config{}}
+	cmd := e.newCmd("for i in $(seq 50); do sleep 60 & done; exec 3>&-; wait")
+	cmd.ExtraFiles = []*os.File{file}
+	err = cmd.Start()
+	require.NoError(t, file.Close())
+	require.NoError(t, err)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = killProcessTree(cmd.Process.Pid)
+			_ = cmd.Wait()
+		}
+	})
+
+	// Wait for the shell to close its copy so only the descendants can block the bind.
+	shellFD := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "fd", "3")
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		descendants, _ := collectDescendantPIDs(cmd.Process.Pid)
+		_, err := os.Lstat(shellFD)
+		return len(descendants) == 50 && errors.Is(err, os.ErrNotExist)
+	}, "descendants to start and the shell to close its listener"))
+
+	probe, err := net.Listen("tcp4", addr)
+	if err == nil {
+		_ = probe.Close()
+	}
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+
+	_, err = e.killCmd(cmd)
+	stopped = true
+	require.NoError(t, err)
+	rebound, err := net.Listen("tcp4", addr)
+	require.NoError(t, err, "descendants still hold the listener after killCmd returned")
+	require.NoError(t, rebound.Close())
 }
