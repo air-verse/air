@@ -759,7 +759,7 @@ func (e *Engine) buildCanceled(stopCh <-chan struct{}, stage string) bool {
 
 // Recognize simple go build commands, including the quoted paths Air generates.
 // Leave ambiguous shell commands alone rather than guessing which file they write.
-var goBuildOutput = regexp.MustCompile(`^go build -o[ =]("[\w./\\: -]+"|[\w./\\:-]+)(?:\s+[\w./\\:]+)*(?:;|$)`)
+var goBuildOutput = regexp.MustCompile(`^go build -o[ =]("[\w./\\: -]+"|[\w./\\:-]+)(?:[ \t]+[\w./\\:]+)*$`)
 
 // snapshotBuildOutput only considers direct outputs in Air's temporary directory.
 // A command resolved through PATH or full_bin may launch a separately installed tool.

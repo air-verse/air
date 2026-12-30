@@ -273,7 +273,7 @@ entrypoint = [
 ]
 ```
 
-A canceled build can leave a partial executable that the next build reuses. Air removes a new or changed `.exe` directly inside `tmp_dir` only when the entrypoint matches the output of a simple `go build -o` command. Air skips cleanup for commands resolved through `PATH` or configured with `build.full_bin`.
+A canceled build can leave a partial executable that the next build reuses. Air removes a new or changed `.exe` directly inside `tmp_dir` only when the entrypoint matches the output of a simple `go build -o` command. Air skips cleanup for chained commands (such as `go build -o ./tmp/main.exe .; echo done`) and for entrypoints resolved through `PATH` or configured with `build.full_bin`.
 
 ### Environment files
 
