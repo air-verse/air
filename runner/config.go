@@ -303,6 +303,9 @@ func InitConfigForDisplay(path string, cmdArgs map[string]TomlInfo) (*Config, er
 		return nil, err
 	}
 	if cmdArgs != nil {
+		if err = validateArgs(cmdArgs); err != nil {
+			return nil, err
+		}
 		ret.withArgs(cmdArgs)
 	}
 	return ret, nil
@@ -641,6 +644,9 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	var err error
 
 	if args != nil {
+		if err = validateArgs(args); err != nil {
+			return err
+		}
 		c.withArgs(args)
 	}
 	cwd := os.Getenv(airWd)
