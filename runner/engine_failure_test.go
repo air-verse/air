@@ -352,3 +352,22 @@ func TestEngineCleanupAfterErrors(t *testing.T) {
 		t.Fatal("failed post_cmd prevented shutdown")
 	}
 }
+
+func TestMissingRootIsLogged(t *testing.T) {
+	for _, mainOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("main_only=%t", mainOnly), func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			dir := t.TempDir()
+			e.config.Root = filepath.Join(dir, "missing")
+			// A tmp_dir under root would create the root before it is checked.
+			e.config.TmpDir = filepath.Join(dir, "tmp")
+			e.config.Log.MainOnly = mainOnly
+			logs := captureEngineLog(e, "main")
+
+			require.NoError(t, e.checkRunEnv())
+			require.ErrorIs(t, e.watchConfiguredDirs(), os.ErrNotExist)
+
+			assert.Contains(t, logs.String(), "failed to watch "+e.config.Root)
+		})
+	}
+}

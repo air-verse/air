@@ -185,6 +185,8 @@ func (e *Engine) watchConfiguredDirs() error {
 				e.watcherLog("include_dir %s does not exist, skipping", e.config.rel(cleaned))
 				continue
 			}
+			// Run exits on this error without printing it.
+			e.mainLog("failed to watch %s, error: %s", cleaned, err.Error())
 			return err
 		}
 		if err := e.watchTreeUnique(cleaned, nil, registered); err != nil {
