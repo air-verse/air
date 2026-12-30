@@ -128,24 +128,16 @@ and must be updated in the same change — never leave them for a follow-up.
 - Any edit that adds, removes, renames, or reorders a section in `README.md`
   must be mirrored in all three translations.
 - The four files share one heading skeleton: the same `##`/`###` headings in the
-  same order. Only the heading text is translated. Verify parity before
-  committing:
-
-  ```shell
-  for f in README.md README-zh_cn.md README-zh_tw.md README-ja.md; do
-    printf '%s: ' "$f"
-    awk '/^```/{c=!c; next} !c && /^#{2,3} /{printf "%d", length($1)}' "$f"
-    echo
-  done
-  ```
-
-  All four lines must be identical.
+  same order. Only the heading text is translated. Verify parity and table of
+  contents links with
+  `go test ./runner -run '^TestReadmeTranslationsMatch$' -count=1` (CI runs it too).
 - Each file opens with the same block: title, one badge per line, the language
   switcher (current language unlinked), a one-paragraph description, the
   `docs/air.png` screenshot, then a nested table of contents.
 - Keep the table of contents in sync with the headings. Anchors follow GitHub's
   rules — lowercase, punctuation stripped, spaces to hyphens; CJK characters are
-  kept as-is. Check that every `](#...)` link resolves to a real heading.
+  kept as-is. The same test checks that every `](#...)` link resolves
+  to a real heading.
 - Code blocks, config snippets, and links stay identical across all four files;
   translate only prose and code comments.
 - If you genuinely cannot write a translation, still add the section with the
