@@ -4,47 +4,42 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/build.yml':
-        - 'actions/checkout@v4.4.0'
-        - 'actions/setup-go@v5.6.0'
-        - 'codecov/codecov-action@v4.6.0'
-        - 'docker/build-push-action@v5.4.0'
-        - 'docker/login-action@v3.7.0'
-        - 'docker/setup-buildx-action@v3.12.0'
-        - 'docker/setup-qemu-action@v3.7.0'
-        - 'golangci/golangci-lint-action@v8.0.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'codecov/codecov-action@v7.1.1'
+        - 'docker/build-push-action@v7.4.0'
+        - 'docker/login-action@v4.8.0'
+        - 'docker/setup-buildx-action@v4.4.1'
+        - 'docker/setup-qemu-action@v4.4.0'
+        - 'golangci/golangci-lint-action@v10.0.0'
     '.github/workflows/codeql.yml':
-        - 'actions/checkout@v5.1.0'
-        - 'actions/setup-go@v6.5.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
         - 'github/codeql-action@v4.39.7'
     '.github/workflows/release.yml':
-        - 'actions/checkout@v4.4.0'
-        - 'actions/setup-go@v5.6.0'
-        - 'docker/build-push-action@v5.4.0'
-        - 'docker/login-action@v3.7.0'
-        - 'docker/setup-buildx-action@v3.12.0'
-        - 'docker/setup-qemu-action@v3.7.0'
-        - 'goreleaser/goreleaser-action@v5.1.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'docker/build-push-action@v7.4.0'
+        - 'docker/login-action@v4.8.0'
+        - 'docker/setup-buildx-action@v4.4.1'
+        - 'docker/setup-qemu-action@v4.4.0'
+        - 'goreleaser/goreleaser-action@v7.3.0'
     '.github/workflows/smoke_test.yml': []
     '.github/workflows/smoke_test_reuse_job.yml':
-        - 'actions/checkout@v5.1.0'
-        - 'actions/setup-go@v6.5.0'
-        - 'codecov/codecov-action@v4.6.0'
-        - 'golangci/golangci-lint-action@v8.0.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'codecov/codecov-action@v7.1.1'
+        - 'golangci/golangci-lint-action@v10.0.0'
     '.github/workflows/stale.yml':
-        - 'actions/stale@v10.4.0'
+        - 'actions/stale@v11.0.0'
     '.github/workflows/vulnerability-check.yml':
-        - 'actions/checkout@v5.1.0'
+        - 'actions/checkout@v7.0.1'
         - 'actions/dependency-review-action@v5.0.1'
-        - 'actions/setup-go@v6.5.0'
+        - 'actions/setup-go@v7.1.0'
 dependencies:
-    'actions/checkout@v4.4.0':
-        ref: 'v4.4.0'
-        commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
-        owner_id: 44036562
-        repo_id: 197814629
-    'actions/checkout@v5.1.0':
-        ref: 'v5.1.0'
-        commit: 'sha1-fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09'
+    'actions/checkout@v7.0.1':
+        ref: 'v7.0.1'
+        commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
     'actions/dependency-review-action@v5.0.1':
@@ -52,44 +47,46 @@ dependencies:
         commit: 'sha1-bbc44d14a204704ccc493733616cd1e93a0321ec'
         owner_id: 44036562
         repo_id: 476372928
-    'actions/setup-go@v5.6.0':
-        ref: 'v5.6.0'
-        commit: 'sha1-40f1582b2485089dde7abd97c1529aa768e1baff'
+    'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd':
+        ref: 'v8.0.0'
+        commit: 'sha1-ed597411d8f924073f98dfc5c65a23a2325f34cd'
+        owner_id: 44036562
+        repo_id: 205262760
+    'actions/setup-go@v7.1.0':
+        ref: 'v7.1.0'
+        commit: 'sha1-d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         owner_id: 44036562
         repo_id: 192624594
-    'actions/setup-go@v6.5.0':
-        ref: 'v6.5.0'
-        commit: 'sha1-924ae3a1cded613372ab5595356fb5720e22ba16'
-        owner_id: 44036562
-        repo_id: 192624594
-    'actions/stale@v10.4.0':
-        ref: 'v10.4.0'
-        commit: 'sha1-1e223db275d687790206a7acac4d1a11bd6fe629'
+    'actions/stale@v11.0.0':
+        ref: 'v11.0.0'
+        commit: 'sha1-4391f3da665fdf50b6810c1a66712fb9ba21aa93'
         owner_id: 44036562
         repo_id: 200437066
-    'codecov/codecov-action@v4.6.0':
-        ref: 'v4.6.0'
-        commit: 'sha1-b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238'
+    'codecov/codecov-action@v7.1.1':
+        ref: 'v7.1.1'
+        commit: 'sha1-303a32d7a59b442fa8d48b6a1cc6825c09c847a5'
         owner_id: 8226205
         repo_id: 200299178
-    'docker/build-push-action@v5.4.0':
-        ref: 'v5.4.0'
-        commit: 'sha1-ca052bb54ab0790a636c9b5f226502c73d547a25'
+        uses:
+            - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
+    'docker/build-push-action@v7.4.0':
+        ref: 'v7.4.0'
+        commit: 'sha1-c3c9e263c25d99ce0380d002d59b67737d91b0dc'
         owner_id: 5429470
         repo_id: 241092383
-    'docker/login-action@v3.7.0':
-        ref: 'v3.7.0'
-        commit: 'sha1-c94ce9fb468520275223c153574b00df6fe4bcc9'
+    'docker/login-action@v4.8.0':
+        ref: 'v4.8.0'
+        commit: 'sha1-8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         owner_id: 5429470
         repo_id: 287743349
-    'docker/setup-buildx-action@v3.12.0':
-        ref: 'v3.12.0'
-        commit: 'sha1-8d2750c68a42422c14e847fe6c8ac0403b4cbd6f'
+    'docker/setup-buildx-action@v4.4.1':
+        ref: 'v4.4.1'
+        commit: 'sha1-f87e5991a6d7451dcb8d9637bfbc97413f497069'
         owner_id: 5429470
         repo_id: 288485773
-    'docker/setup-qemu-action@v3.7.0':
-        ref: 'v3.7.0'
-        commit: 'sha1-c7c53464625b32c7a7e944ae62b3e17d2b600130'
+    'docker/setup-qemu-action@v4.4.0':
+        ref: 'v4.4.0'
+        commit: 'sha1-99012661954931238ded8c8b007157a8430204e1'
         owner_id: 5429470
         repo_id: 288487894
     'github/codeql-action@v4.39.7':
@@ -97,13 +94,13 @@ dependencies:
         commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
-    'golangci/golangci-lint-action@v8.0.0':
-        ref: 'v8.0.0'
-        commit: 'sha1-4afd733a84b1f43292c63897423277bb7f4313a9'
+    'golangci/golangci-lint-action@v10.0.0':
+        ref: 'v10.0.0'
+        commit: 'sha1-7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
         owner_id: 35628013
         repo_id: 232539879
-    'goreleaser/goreleaser-action@v5.1.0':
-        ref: 'v5.1.0'
-        commit: 'sha1-5742e2a039330cbb23ebf35f046f814d4c6ff811'
+    'goreleaser/goreleaser-action@v7.3.0':
+        ref: 'v7.3.0'
+        commit: 'sha1-a4f02ab5355a589de60d917a659ce617ed19b3de'
         owner_id: 24697112
         repo_id: 209873006

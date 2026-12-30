@@ -25,11 +25,11 @@ jobs:
       security-events: write # upload results to the Security tab
     steps:
       - name: Check out code
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Setup Go
-        uses: actions/setup-go@v6.5.0
+        uses: actions/setup-go@v7.1.0
         with:
           # CodeQL can lag behind new Go releases, so use the go.mod version.
           go-version-file: go.mod
