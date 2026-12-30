@@ -140,6 +140,8 @@ func copyFixture(t *testing.T, name string) string {
 	return dst
 }
 
+const maxPortAttempts = 100
+
 // handedOutPorts holds every port freePort has returned.
 var handedOutPorts sync.Map
 
@@ -148,15 +150,46 @@ var handedOutPorts sync.Map
 // an app and a proxy, or two parallel tests, must not share one.
 func freePort(t *testing.T) string {
 	t.Helper()
-	for {
+	port := uniquePort(&handedOutPorts, func() string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 		require.NoError(t, l.Close())
-		if _, used := handedOutPorts.LoadOrStore(port, true); !used {
+		return port
+	})
+	require.NotEmpty(t, port, "no unused loopback port after %d attempts", maxPortAttempts)
+	return port
+}
+
+func uniquePort(ports *sync.Map, next func() string) string {
+	for range maxPortAttempts {
+		port := next()
+		if _, used := ports.LoadOrStore(port, true); !used {
 			return port
 		}
 	}
+	return ""
+}
+
+func TestUniquePort(t *testing.T) {
+	var ports sync.Map
+	ports.Store("1234", true)
+	candidates := []string{"1234", "4321"}
+	port := uniquePort(&ports, func() string {
+		port := candidates[0]
+		candidates = candidates[1:]
+		return port
+	})
+	require.Equal(t, "4321", port)
+
+	attempts := 0
+	port = uniquePort(&ports, func() string {
+		attempts++
+		require.LessOrEqual(t, attempts, maxPortAttempts)
+		return "4321"
+	})
+	require.Empty(t, port)
+	require.Equal(t, maxPortAttempts, attempts)
 }
 
 // requirePortFree waits until nothing listens on port, e.g. to prove that no
