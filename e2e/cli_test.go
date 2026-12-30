@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +35,56 @@ func TestVersionGoesToStdout(t *testing.T) {
 	require.Equal(t, 0, res.exitCode)
 	assert.Contains(t, res.stdout, "built with Go")
 	assert.Empty(t, res.stderr)
+}
+
+func TestVersionWithMissingConfig(t *testing.T) {
+	t.Parallel()
+	res := runAir(t, t.TempDir(), nil, "-c", "missing.toml", "-v")
+	require.Zero(t, res.exitCode)
+	assert.Contains(t, res.stdout, "built with Go")
+	assert.Empty(t, res.stderr)
+}
+
+// A custom banner must not hide the version or add an extra blank line.
+func TestVersionWithStartupBanner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		banner string
+		prefix string
+	}{
+		{"custom", "API watcher", "API watcher\nair "},
+		{"trailing newline", "API watcher\n", "API watcher\nair "},
+		{"disabled", "", "air "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, ".air.toml"), fmt.Sprintf("[misc]\nstartup_banner = %q\n", tc.banner))
+			res := runAir(t, dir, nil, "-v")
+			require.Zero(t, res.exitCode)
+			assert.Empty(t, res.stderr)
+			assert.True(t, strings.HasPrefix(res.stdout, tc.prefix), "unexpected version output %q", res.stdout)
+			assert.Contains(t, res.stdout, "built with Go")
+		})
+	}
+}
+
+func TestHelpListsCommandsAndFlags(t *testing.T) {
+	t.Parallel()
+	res := runAir(t, t.TempDir(), nil, "-h")
+	require.Zero(t, res.exitCode)
+	output := res.stdout + res.stderr
+	assert.Contains(t, output, "init")
+	assert.Contains(t, output, "-build.cmd")
+	assert.Contains(t, output, "-v")
+}
+
+func TestInvalidColorMode(t *testing.T) {
+	t.Parallel()
+	res := runAir(t, t.TempDir(), nil, "-color", "invalid", "-v")
+	assert.NotZero(t, res.exitCode)
+	assert.Contains(t, res.stderr, "unsupported color mode: invalid")
+	assert.Empty(t, res.stdout)
 }
 
 // The config written by `air init` must be usable as is.

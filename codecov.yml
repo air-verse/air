@@ -1,0 +1,13 @@
+flags:
+  unit-Linux:
+    carryforward: true
+  unit-macOS:
+    carryforward: true
+  unit-Windows:
+    carryforward: true
+  e2e-Linux:
+    carryforward: true
+  e2e-macOS:
+    carryforward: true
+  e2e-Windows:
+    carryforward: true

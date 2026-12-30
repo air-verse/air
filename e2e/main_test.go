@@ -34,7 +34,12 @@ func run(m *testing.M) int {
 	if runtime.GOOS == "windows" {
 		airBin += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", airBin, ".")
+	args := []string{"build", "-o", airBin}
+	if os.Getenv("GOCOVERDIR") != "" {
+		// Instrument Air itself so child processes report their own coverage.
+		args = append(args, "-cover", "-covermode=atomic")
+	}
+	cmd := exec.Command("go", append(args, ".")...)
 	cmd.Dir = ".."
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

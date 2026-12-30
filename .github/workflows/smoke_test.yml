@@ -10,13 +10,19 @@ permissions:
 jobs:
   smoke_test_ubuntu:
     uses: ./.github/workflows/smoke_test_reuse_job.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     with:
       run_on: ubuntu-latest
   smoke_test_macos:
     uses: ./.github/workflows/smoke_test_reuse_job.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     with:
       run_on: macos-latest
   smoke_test_windows:
     uses: ./.github/workflows/smoke_test_reuse_job.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     with:
       run_on: windows-latest

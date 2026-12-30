@@ -28,6 +28,7 @@ workflows:
     '.github/workflows/smoke_test_reuse_job.yml':
         - 'actions/checkout@v5.1.0'
         - 'actions/setup-go@v6.5.0'
+        - 'codecov/codecov-action@v4.6.0'
         - 'golangci/golangci-lint-action@v8.0.0'
     '.github/workflows/stale.yml':
         - 'actions/stale@v10.4.0'
