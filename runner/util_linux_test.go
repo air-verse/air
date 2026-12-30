@@ -150,10 +150,13 @@ func Test_killCmd_WaitsForDescendants(t *testing.T) {
 		}
 	})
 
+	// Wait for the shell to close its copy so only the descendants can block the bind.
+	shellFD := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "fd", "3")
 	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
 		descendants, _ := collectDescendantPIDs(cmd.Process.Pid)
-		return len(descendants) == 50
-	}, "descendants to start"))
+		_, err := os.Lstat(shellFD)
+		return len(descendants) == 50 && errors.Is(err, os.ErrNotExist)
+	}, "descendants to start and the shell to close its listener"))
 
 	probe, err := net.Listen("tcp4", addr)
 	if err == nil {

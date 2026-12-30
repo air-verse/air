@@ -1841,6 +1841,11 @@ func TestRunBinDoesNotRerunWhileStopping(t *testing.T) {
 		defer e.mu.RUnlock()
 		return e.binStopCh != nil
 	}, 200*time.Millisecond, 5*time.Millisecond, "started another bin during shutdown")
+	select {
+	case <-stopped:
+		t.Fatal("stopBin returned before the descendant wait finished")
+	default:
+	}
 }
 
 func TestEngineLoadEnvFile(t *testing.T) {
