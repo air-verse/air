@@ -350,7 +350,7 @@ func assertEvents(t *testing.T, w FileWatcher, evs ...fsnotify.Event) {
 					return fmt.Errorf("got wrong event type, expected %q: %v", expected.Op, got.Op)
 				}
 			case e := <-w.Errors():
-				return fmt.Errorf("got unexpected error waiting for events %v", e)
+				return fmt.Errorf("got unexpected error waiting for events %w", e)
 			case <-time.After(watchWaitTime * 2): // absorb CI scheduling jitter
 				return nil
 			}
@@ -367,7 +367,7 @@ func drainEvents(t *testing.T, w FileWatcher) {
 			select {
 			case <-w.Events():
 			case e := <-w.Errors():
-				return fmt.Errorf("got unexpected error waiting for events %v", e)
+				return fmt.Errorf("got unexpected error waiting for events %w", e)
 			case <-time.After(watchWaitTime * 2):
 				return nil
 			}

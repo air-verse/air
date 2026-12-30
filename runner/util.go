@@ -560,13 +560,13 @@ func setValue2Struct(v reflect.Value, fieldName string, value string) {
 			field.SetBool(b)
 		case reflect.Ptr:
 			if field.Type().Elem().Kind() != reflect.String {
-				log.Fatalf("unsupported pointer type %s", field.Type().Elem().Kind())
+				log.Fatalf("unsupported pointer type %s", field.Type().Elem().Kind()) //nolint:forbidigo // unreachable unless a Config field has an unsupported type
 			}
 			v := reflect.New(field.Type().Elem())
 			v.Elem().SetString(value)
 			field.Set(v)
 		default:
-			log.Fatalf("unsupported type %s", v.FieldByName(fields[0]).Kind())
+			log.Fatalf("unsupported type %s", v.FieldByName(fields[0]).Kind()) //nolint:forbidigo // unreachable unless a Config field has an unsupported type
 		}
 	} else if len(fields) == 0 {
 		return

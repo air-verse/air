@@ -122,7 +122,7 @@ func (e *Engine) Run() {
 	if len(os.Args) > 1 && os.Args[1] == "init" {
 		configName, err := writeDefaultConfig()
 		if err != nil {
-			log.Fatalf("Failed writing default config: %+v", err)
+			log.Fatalf("Failed writing default config: %+v", err) //nolint:forbidigo // Run is exported without an error result
 		}
 		fmt.Printf("%s file created to the current directory with the default settings\n", configName)
 		return
@@ -132,10 +132,10 @@ func (e *Engine) Run() {
 
 	var err error
 	if err = e.checkRunEnv(); err != nil {
-		os.Exit(1)
+		os.Exit(1) //nolint:forbidigo // Run is exported without an error result; the app has not started yet
 	}
 	if err = e.watchConfiguredDirs(); err != nil {
-		os.Exit(1)
+		os.Exit(1) //nolint:forbidigo // Run is exported without an error result; the app has not started yet
 	}
 
 	e.start()

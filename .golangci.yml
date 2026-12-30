@@ -7,13 +7,32 @@ linters:
   enable:
     - copyloopvar
     - errcheck
+    - errorlint
+    - forbidigo
     - ineffassign
     - misspell
+    - nolintlint
     - revive
     - staticcheck
     - testifylint
     - unconvert
     - unused
+  settings:
+    forbidigo:
+      # Resolve identifiers to packages, so import aliases cannot dodge a rule.
+      analyze-types: true
+      forbid:
+        - pattern: ^log\.(Fatal|Panic)(f|ln)?$
+          pkg: ^log$
+          msg: Return a wrapped error (fmt.Errorf with %w) and let main.go decide how to exit.
+        - pattern: ^os\.Exit$
+          pkg: ^os$
+          msg: Return a wrapped error, or use the engine's exiter; os.Exit skips deferred cleanup and leaves the app running.
+        - pattern: ^panic$
+          msg: Return a wrapped error instead of panicking.
+    nolintlint:
+      require-explanation: true
+      require-specific: true
   exclusions:
     generated: lax
     presets:
@@ -21,6 +40,10 @@ linters:
       - common-false-positives
       - legacy
       - std-error-handling
+    rules:
+      # CLI entrypoints, the exiter that wraps os.Exit, and tests may exit.
+      - linters: [forbidigo]
+        path: (^|/)main\.go$|^runner/exiter\.go$|_test\.go$
     paths:
       - third_party$
       - builtin$
