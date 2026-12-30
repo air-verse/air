@@ -322,6 +322,8 @@ cmd = "templ generate"
 
 A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
 
+A rule's `include_dir` does not expand the main build's `include_dir`. For example, if the main build only watches `backend`, the `assets` rule still runs for `web/app.js`, but editing `web/index.html` does not rebuild the app.
+
 When a directory is added while Air is running (for example, when you move a directory that already contains files into the project), Air checks the files already inside it using the usual watch filters and rule priority. Matching files can trigger a rule command or a rebuild without another edit. With `exclude_unchanged` enabled, an eligible newly discovered file can still trigger a rebuild even if Air has already cached its checksum.
 
 Each rule supports `include_dir`, `include_ext`, `include_file`, `exclude_regex`, and a `delay` (debounce in milliseconds, default 1000). At least one of the `include_*` matchers is required. Rules run their commands to completion; changes arriving meanwhile queue a follow-up run.
