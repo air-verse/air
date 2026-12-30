@@ -195,6 +195,7 @@ func (c *cfgBuild) normalizeRules(root string) error {
 		for j := range r.IncludeFile {
 			r.IncludeFile[j] = cleanRelPath(r.IncludeFile[j])
 		}
+		normalizeIncludeExts(r.IncludeExt)
 		r.regexCompiled = r.regexCompiled[:0]
 		for _, expr := range r.ExcludeRegex {
 			re, err := regexp.Compile(expr)
@@ -302,6 +303,9 @@ func InitConfigForDisplay(path string, cmdArgs map[string]TomlInfo) (*Config, er
 		return nil, err
 	}
 	if cmdArgs != nil {
+		if err = validateArgs(cmdArgs); err != nil {
+			return nil, err
+		}
 		ret.withArgs(cmdArgs)
 	}
 	return ret, nil
@@ -640,6 +644,9 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	var err error
 
 	if args != nil {
+		if err = validateArgs(args); err != nil {
+			return err
+		}
 		c.withArgs(args)
 	}
 	cwd := os.Getenv(airWd)
@@ -679,6 +686,7 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	for i := range c.Build.IncludeFile {
 		c.Build.IncludeFile[i] = cleanRelPath(c.Build.IncludeFile[i])
 	}
+	normalizeIncludeExts(c.Build.IncludeExt)
 
 	if len(c.Build.Entrypoint) > 0 {
 		entry := c.Build.Entrypoint.binary()
@@ -783,10 +791,18 @@ func (c *Config) adjustDefaultsForTmpDirWithOS(goos string) {
 			cmdOut = "./" + normalizedBinPath
 		}
 	}
+	if strings.ContainsAny(cmdOut, " \t") {
+		cmdOut = fmt.Sprintf(`"%s"`, cmdOut)
+	}
 	newCmd := "go build -o " + cmdOut + " ."
 
 	if c.Build.Cmd == defaultCmd {
 		c.Build.Cmd = newCmd
+		// `air init` writes the default entrypoint into the config, so it has
+		// to follow the output path. A custom cmd may still write to ./tmp.
+		if len(c.Build.Entrypoint) > 0 && c.Build.Entrypoint[0] == defaultBin {
+			c.Build.Entrypoint[0] = newBin
+		}
 	}
 	if c.Build.Bin == defaultBin {
 		c.Build.Bin = newBin

@@ -1,0 +1,47 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: '37 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@v6.5.0
+        with:
+          # CodeQL can lag behind new Go releases, so use the go.mod version.
+          go-version-file: go.mod
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4.39.7
+        with:
+          languages: go
+          # Autobuild would run the Makefile, which needs golangci-lint.
+          build-mode: manual
+      - name: Build
+        run: go build ./...
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4.39.7
+        with:
+          category: /language:go

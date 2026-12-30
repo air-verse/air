@@ -101,6 +101,48 @@ func TestIgnoredChangesDoNotRebuild(t *testing.T) {
 	assert.NotContains(t, out, "main_test.go has changed")
 }
 
+// With exclude_unchanged, going back to earlier contents must rebuild when the
+// last build saw something else.
+func TestExcludeUnchangedRebuildsAfterRevert(t *testing.T) {
+	start := func(t *testing.T, args ...string) (main, url string, air *airProcess) {
+		dir := copyFixture(t, "httpapp")
+		writeFile(t, filepath.Join(dir, ".air.toml"), "[build]\n  delay = 1000\n  exclude_unchanged = true\n")
+		port := freePort(t)
+		url = "http://127.0.0.1:" + port
+		air = startAir(t, dir, []string{"PORT=" + port}, args...)
+		waitForBody(t, url, "v1")
+		return filepath.Join(dir, "main.go"), url, air
+	}
+
+	t.Run("restore a deleted file", func(t *testing.T) {
+		t.Parallel()
+		main, url, air := start(t)
+		src, err := os.ReadFile(main)
+		require.NoError(t, err)
+
+		require.NoError(t, os.Remove(main))
+		air.waitForLogCount(t, "failed to build", 1)
+		writeFile(t, main, string(src))
+		air.waitForLogCount(t, "building...", 3)
+		waitForBody(t, url, "v1")
+	})
+
+	t.Run("undo the second of two quick saves", func(t *testing.T) {
+		t.Parallel()
+		main, url, air := start(t, "-d")
+
+		replaceInFile(t, main, `"v1"`, `"v2"`)
+		// Air has seen the first save and now waits for the build delay.
+		air.waitForLogCount(t, "stored checksum for main.go", 1)
+		replaceInFile(t, main, `"v2"`, `"v3"`)
+		waitForBody(t, url, "v3")
+		assert.Equal(t, 2, air.logCount("building..."), "both saves belong to one build")
+
+		replaceInFile(t, main, `"v3"`, `"v2"`)
+		waitForBody(t, url, "v2")
+	})
+}
+
 // A directory created after air starts must be watched too.
 func TestNewDirectoryIsWatched(t *testing.T) {
 	t.Parallel()
