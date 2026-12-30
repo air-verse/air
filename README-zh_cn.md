@@ -286,6 +286,8 @@ entrypoint = [
 env_files = [".env.development", ".env"]
 ```
 
+如果任一文件存在语法错误，Air 会在构建和运行应用时继续使用之前的环境变量。
+
 ### 按平台覆盖构建配置
 
 你可以用 `[build.windows]`、`[build.darwin]` 和 `[build.linux]` 按操作系统覆盖构建配置。在对应平台上运行时，这些配置块会覆盖 `[build]` 中的值。平台配置块中只支持以下字段：`pre_cmd`、`cmd`、`post_cmd`、`bin`、`entrypoint`、`full_bin`、`args_bin`。

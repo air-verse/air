@@ -622,9 +622,9 @@ func (e *Engine) loadEnvFile() {
 		return
 	}
 
-	// assume refreshed env is as big as the loaded env
-	newEnv := make(map[string]string, len(e.loadedEnv))
-
+	// Parse all files before applying any values so a syntax error in a later
+	// file leaves the previous environment intact.
+	parsed := make([]map[string]string, 0, len(e.config.EnvFiles))
 	for _, envPath := range e.config.EnvFiles {
 		if !filepath.IsAbs(envPath) {
 			envPath = filepath.Join(e.config.Root, envPath)
@@ -644,7 +644,11 @@ func (e *Engine) loadEnvFile() {
 			e.runnerLog("failed to parse env file %q: %s", envPath, err.Error())
 			return
 		}
+		parsed = append(parsed, fileEnv)
+	}
 
+	newEnv := make(map[string]string, len(e.loadedEnv))
+	for _, fileEnv := range parsed {
 		for k, v := range fileEnv {
 			if v, tracked := e.globalEnv[k]; !tracked {
 				origVal, exists := os.LookupEnv(k)
