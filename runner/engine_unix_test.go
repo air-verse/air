@@ -88,3 +88,45 @@ func TestOverlappingBuildsLeaveOneRunningBin(t *testing.T) {
 	require.NoError(t, waitForEngineState(t, engine, false, 5*time.Second))
 	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool { return len(alive()) == 0 }, "bins stopped with the engine"))
 }
+
+// TestStopBinWhileBinExits tests that stopBin returns when the bin exits by itself at the same time.
+// stopBin used to wait forever for a goroutine that needed the lock stopBin was holding.
+func TestStopBinWhileBinExits(t *testing.T) {
+	tmpDir := t.TempDir()
+	chdir(t, tmpDir)
+	engine, err := NewEngine("", nil, true)
+	require.NoError(t, err)
+	engine.config.Log.Silent = true
+	engine.config.Build.Entrypoint = entrypoint{}
+	engine.config.Build.Bin = `sh -c 'echo $$ > pid; while [ ! -e released ]; do sleep 0.01; done'`
+
+	require.NoError(t, engine.runBin())
+	var pid int
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		data, _ := os.ReadFile(filepath.Join(tmpDir, "pid"))
+		_, err := fmt.Sscan(string(data), &pid)
+		return err == nil
+	}, "bin to start"))
+
+	// Hold the lock so that stopBin waits for it first and the goroutine that sees the bin exit
+	// waits second.
+	done := make(chan struct{})
+	engine.withLock(func() {
+		go func() {
+			engine.stopBin()
+			close(done)
+		}()
+		time.Sleep(100 * time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "released"), nil, 0o644))
+		require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+			return syscall.Kill(pid, 0) != nil
+		}, "bin to exit"))
+		time.Sleep(100 * time.Millisecond)
+	})
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stopBin did not return")
+	}
+}
