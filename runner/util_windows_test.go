@@ -1,9 +1,13 @@
 package runner
 
 import (
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 func TestAdaptToVariousPlatformsFullBinWindows(t *testing.T) {
@@ -73,4 +77,39 @@ func TestAdaptToVariousPlatformsFullBinWindows(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKillCmdWindowsInterruptFallback(t *testing.T) {
+	e := Engine{config: &Config{}}
+	e.config.Log.Silent = true
+	e.config.Build.SendInterrupt = true
+	cmd, stdout, stderr, err := e.startCmd("Start-Sleep -Seconds 30")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = stdout.Close()
+		_ = stderr.Close()
+	})
+
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+
+	pid, err := e.killCmd(cmd)
+	require.NoError(t, err)
+	require.Equal(t, cmd.Process.Pid, pid)
+	state, err := windows.WaitForSingleObject(handle, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint32(windows.WAIT_OBJECT_0), state)
+}
+
+func TestStartCmdMissingPowerShell(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	e := Engine{config: &Config{}}
+	cmd, stdout, stderr, err := e.startCmd("app.exe")
+	require.ErrorIs(t, err, exec.ErrNotFound)
+	require.Nil(t, cmd)
+	require.Nil(t, stdout)
+	require.Nil(t, stderr)
 }
