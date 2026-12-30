@@ -134,6 +134,35 @@ func TestEngineCacheFileChecksumsPastExcludedSymlinks(t *testing.T) {
 	assert.True(t, cached(filepath.Join("web", "main.go")), "file next to an excluded symlink should be cached")
 }
 
+func TestEngineCacheFileChecksumsPastBrokenSymlinks(t *testing.T) {
+	for name, target := range map[string]string{
+		"missing target": "does-not-exist",
+		"self loop":      "a-link",
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			writeFile(t, filepath.Join(tmpDir, "main.go"), "package main\n")
+			// The walk is in lexical order, so the link comes before main.go.
+			if err := os.Symlink(target, filepath.Join(tmpDir, "a-link")); err != nil {
+				t.Skipf("cannot create symlink on this system: %v", err)
+			}
+
+			cfg := defaultConfig()
+			cfg.Root = tmpDir
+			cfg.Build.IncludeExt = []string{"go"}
+			cfg.Build.FollowSymlink = true
+			require.NoError(t, cfg.preprocess(nil))
+
+			engine, err := NewEngineWithConfig(&cfg, false)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = engine.watcher.Close() })
+
+			require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+			assert.False(t, engine.isModified(filepath.Join(cfg.Root, "main.go")), "file after a broken symlink should be cached")
+		})
+	}
+}
+
 func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	tmpDir := t.TempDir()
 
