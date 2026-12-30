@@ -78,6 +78,22 @@ func delHopByHopHeaders(h http.Header) {
 	}
 }
 
+// isWebSocketUpgrade reports whether r asks to switch the connection to the
+// WebSocket protocol.
+func isWebSocketUpgrade(r *http.Request) bool {
+	if r.Method != http.MethodGet || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+	for _, f := range r.Header.Values("Connection") {
+		for _, sf := range strings.Split(f, ",") {
+			if strings.EqualFold(textproto.TrimString(sf), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type Proxy struct {
 	server *http.Server
 	client *http.Client
@@ -191,6 +207,14 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delHopByHopHeaders(req.Header)
+	webSocket := isWebSocketUpgrade(r)
+	if webSocket {
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		// WebSocket servers commonly reject a handshake whose Origin does not
+		// match Host. The browser's Origin names the proxy, so Host must too.
+		req.Host = r.Host
+	}
 	// X-Forwarded-For lists client IPs, so drop the port and keep any chain
 	// from proxies in front of air, the same way httputil.ReverseProxy does.
 	clientIP := r.RemoteAddr
@@ -263,6 +287,11 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Add("Via", viaHeaderValue)
 
+	if webSocket && resp.StatusCode == http.StatusSwitchingProtocols {
+		tunnelWebSocket(w, resp)
+		return
+	}
+
 	// Determine if this is a streaming response
 	streaming := isStreamingResponse(resp)
 
@@ -324,6 +353,42 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// tunnelWebSocket completes the handshake the app accepted in resp, then copies
+// bytes between the client and the app until the app closes its connection or a
+// copy fails.
+func tunnelWebSocket(w http.ResponseWriter, resp *http.Response) {
+	app, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		http.Error(w, "proxy handler: app connection is not writable", http.StatusInternalServerError)
+		return
+	}
+	client, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("proxy handler: unable to take over the connection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	defer client.Close()
+
+	header := w.Header()
+	header.Set("Connection", "Upgrade")
+	header.Set("Upgrade", "websocket")
+	handshake := &http.Response{StatusCode: resp.StatusCode, ProtoMajor: 1, ProtoMinor: 1, Header: header}
+	if err := handshake.Write(client); err != nil {
+		return
+	}
+
+	go func() {
+		// Read through buf: it may already hold frames sent right after the handshake.
+		_, err := io.Copy(app, buf)
+		// A client that only finished sending may still wait for the app's last messages.
+		if half, ok := app.(interface{ CloseWrite() error }); ok && err == nil && half.CloseWrite() == nil {
+			return
+		}
+		app.Close()
+	}()
+	_, _ = io.Copy(client, app)
 }
 
 // canRetry reports whether a failed request can be sent to the app again. After
