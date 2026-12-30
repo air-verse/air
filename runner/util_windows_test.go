@@ -28,6 +28,31 @@ func TestAdaptToVariousPlatformsFullBinWindows(t *testing.T) {
 			fullBin:  `.\tmp\main`,
 			expected: `.\tmp\main.exe`,
 		},
+		{
+			name:     "uppercase exe already",
+			fullBin:  `.\tmp\main.EXE`,
+			expected: `.\tmp\main.EXE`,
+		},
+		{
+			name:     "exe with arguments",
+			fullBin:  `./tmp/main.exe --flag`,
+			expected: `./tmp/main.exe --flag`,
+		},
+		{
+			name:     "powershell env prefix and arguments",
+			fullBin:  `$env:APP_MSG='hi'; ./tmp/main.exe --flag`,
+			expected: `$env:APP_MSG='hi'; ./tmp/main.exe --flag`,
+		},
+		{
+			name:     "quoted path",
+			fullBin:  `& "C:\my app\main.exe"`,
+			expected: `& "C:\my app\main.exe"`,
+		},
+		{
+			name:     "go run command",
+			fullBin:  `go run .`,
+			expected: `go run .`,
+		},
 	}
 
 	for _, tt := range tests {

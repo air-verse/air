@@ -711,6 +711,24 @@ func TestPreprocessCleansPathEntries(t *testing.T) {
 	assert.Equal(t, 0, engine.matchRuleIndex(filepath.Join(root, "api.yaml")))
 }
 
+func TestPreprocessNormalizesIncludeExt(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	cfg.Build.IncludeExt = []string{".go", " .html ", "css"}
+	cfg.Build.Rules = []cfgRule{{Name: "gen", Cmd: "true", IncludeExt: []string{".yaml", "*"}}}
+	require.NoError(t, cfg.preprocess(nil))
+	root := cfg.Root
+
+	assert.Equal(t, []string{"go", "html", "css"}, cfg.Build.IncludeExt)
+	assert.Equal(t, []string{"yaml", "*"}, cfg.Build.Rules[0].IncludeExt)
+
+	e := &Engine{config: &cfg}
+	assert.True(t, e.isIncludeExt(filepath.Join(root, "main.go")))
+	assert.True(t, e.isIncludeExt(filepath.Join(root, "index.html")))
+	assert.False(t, e.isIncludeExt(filepath.Join(root, "main.js")))
+	assert.Equal(t, 0, e.matchRuleIndex(filepath.Join(root, "api.yaml")))
+}
+
 func TestIsIncludeExt(t *testing.T) {
 	e := Engine{
 		config: &Config{
