@@ -1,0 +1,26 @@
+# Routine version updates, grouped into at most one pull request per ecosystem
+# each month. Security updates do not follow this schedule: they depend on the
+# repository settings, and are opened only when Dependabot raises an alert and
+# can update to a patched version.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      go-dependencies:
+        patterns: ['*']
+
+  # Also updates .github/workflows/actions.lock.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ['*']
