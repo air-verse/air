@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -79,24 +81,53 @@ func TestProxyBindAddress(t *testing.T) {
 	}
 }
 
+// Proxy.run registers its routes on the process-wide mux.
+func isolateProxyMux(t *testing.T) {
+	t.Helper()
+	old := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = old })
+}
+
 func TestProxy_run(t *testing.T) {
+	isolateProxyMux(t)
 	_ = os.Unsetenv(airWd)
 	cfg := &cfgProxy{
 		Enabled:   true,
-		ProxyPort: 1111,
+		ProxyPort: 0,
 		AppPort:   2222,
 	}
 	proxy := NewProxy(cfg)
 	if proxy.config == nil {
 		t.Fatal("config should not be nil")
 	}
-	assert.Equal(t, "127.0.0.1:1111", proxy.server.Addr)
+	assert.Equal(t, "127.0.0.1:0", proxy.server.Addr)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		proxy.Run()
 	}()
 	if err := proxy.Stop(); err != nil {
 		t.Errorf("failed stopping the proxy: %v", err)
 	}
+	<-done
+}
+
+func TestProxyReportsListeningAddress(t *testing.T) {
+	isolateProxyMux(t)
+	proxy := NewProxy(&cfgProxy{ProxyPort: 0})
+	exit := &testExiter{t: t, expectCode: 1}
+	var listening net.Addr
+	proxy.run(func(addr net.Addr) {
+		listening = addr
+		require.NoError(t, proxy.Stop())
+	}, exit)
+
+	require.False(t, exit.called)
+	require.IsType(t, &net.TCPAddr{}, listening)
+	addr := listening.(*net.TCPAddr)
+	assert.True(t, addr.IP.IsLoopback())
+	assert.Positive(t, addr.Port)
 }
 
 func TestProxy_proxyHandler(t *testing.T) {
@@ -1233,6 +1264,136 @@ func TestProxy_proxyHandler_RetryAfterDroppedConnection(t *testing.T) {
 
 			assert.Equal(t, tt.wantStatus, rec.Code)
 			assert.Equal(t, tt.wantRequests, requests.Load())
+		})
+	}
+}
+
+func TestProxyListenFailure(t *testing.T) {
+	proxy := NewProxy(&cfgProxy{ProxyPort: 65536})
+	exit := &testExiter{t: t, expectCode: 1}
+	proxy.run(func(net.Addr) { t.Fatal("reported ready after listen failure") }, exit)
+	require.True(t, exit.called)
+}
+
+func TestProxyRejectsIncompleteRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("incomplete request reached the app")
+	}))
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+	body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	rec := httptest.NewRecorder()
+	proxy.proxyHandler(rec, httptest.NewRequest(http.MethodPost, "/", body))
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "unable to read request body")
+}
+
+func TestProxyNegativeStartTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request reached the app after the startup deadline")
+	}))
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv), AppStartTimeout: -1})
+	rec := httptest.NewRecorder()
+	proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "proxy.app_start_timeout")
+}
+
+func TestProxyForwardsRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			t.Errorf("proxy followed redirect to %s", r.URL.Path)
+			return
+		}
+		http.Redirect(w, r, "/login", http.StatusFound)
+	}))
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+	rec := httptest.NewRecorder()
+	proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	require.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/login", rec.Header().Get("Location"))
+}
+
+func TestProxyInvalidHTMLResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, value, wantError string
+	}{
+		{"invalid gzip", "Content-Encoding", "gzip", "failed to init gzip reader"},
+		{"truncated body", "Content-Length", "100", "failed to read body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set(tc.header, tc.value)
+				_, _ = io.WriteString(w, "<body>partial</body>")
+			}))
+			defer srv.Close()
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			// Explicit negotiation leaves decompression to the proxy.
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, req)
+
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.Contains(t, rec.Body.String(), tc.wantError)
+			assert.NotContains(t, rec.Body.String(), "partial")
+			assert.NotContains(t, rec.Body.String(), ProxyScript)
+		})
+	}
+}
+
+func TestStreamCopyReadError(t *testing.T) {
+	src := io.MultiReader(strings.NewReader("data: hello\n\n"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	rec := httptest.NewRecorder()
+	err := streamCopy(rec, src, rec)
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Equal(t, "data: hello\n\n", rec.Body.String())
+	assert.True(t, rec.Flushed)
+}
+
+// Fail the first write but let the recorder capture the handler's diagnostic.
+// Headers are already committed by the time a body write fails.
+type failedBodyWriter struct {
+	http.ResponseWriter
+	failed bool
+}
+
+func (w *failedBodyWriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func TestProxyResponseWriteFailure(t *testing.T) {
+	for _, tc := range []struct {
+		contentType, wantError string
+	}{
+		{"text/plain", "failed to forward the response body"},
+		{"text/html", "unable to inject live reload script"},
+	} {
+		t.Run(tc.contentType, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = io.WriteString(w, "<body>upstream</body>")
+			}))
+			defer srv.Close()
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			rec := httptest.NewRecorder()
+			w := &failedBodyWriter{ResponseWriter: rec}
+			proxy.proxyHandler(w, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			require.True(t, w.failed)
+			assert.Contains(t, rec.Body.String(), tc.wantError)
+			assert.NotContains(t, rec.Body.String(), "upstream")
 		})
 	}
 }
