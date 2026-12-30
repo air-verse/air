@@ -140,13 +140,23 @@ func copyFixture(t *testing.T, name string) string {
 	return dst
 }
 
-// freePort returns a TCP port that was free a moment ago.
+// handedOutPorts holds every port freePort has returned.
+var handedOutPorts sync.Map
+
+// freePort returns a TCP port that was free a moment ago. The OS may offer a
+// port again as soon as it is closed, so ports already handed out are skipped:
+// an app and a proxy, or two parallel tests, must not share one.
 func freePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer l.Close()
-	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	for {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		require.NoError(t, l.Close())
+		if _, used := handedOutPorts.LoadOrStore(port, true); !used {
+			return port
+		}
+	}
 }
 
 // requirePortFree waits until nothing listens on port, e.g. to prove that no
