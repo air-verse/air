@@ -218,6 +218,8 @@ air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 
 在 Linux 上，Air 送出 `SIGKILL` 後，會等待它找到並成功送出訊號的後代程序結束，總共最多等待 3 秒。Air 只能盡力檢查。如果遺漏了程序或等待逾時，下次啟動時連接埠可能仍被占用。如果 shell 收到 `SIGINT` 後結束，Air 會略過這個步驟。
 
+同時啟用 `--build.follow_symlink` 和 `--build.exclude_unchanged` 時，即使符號連結指回專案根目錄，Air 在啟動時也只會為每個目錄註冊一次監視。
+
 對於需要輸入列表的參數，可以使用逗號將項目分隔：
 
 ```shell

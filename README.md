@@ -218,6 +218,8 @@ With `--build.send_interrupt` enabled, `--build.kill_delay` accepts milliseconds
 
 On Linux, after sending `SIGKILL`, Air waits up to 3 seconds in total for the descendants it found and signaled to exit. This is a best-effort check. A missed process or a timeout can leave a port in use when the next run starts. If the shell exits after `SIGINT`, Air skips this wait.
 
+With `--build.follow_symlink` and `--build.exclude_unchanged` enabled, Air watches each directory once at startup, even if a symlink points back to the project root.
+
 Use a comma to separate items for arguments that take a list as input:
 
 ```shell
