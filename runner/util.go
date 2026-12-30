@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -511,10 +510,10 @@ func validateArgs(args map[string]TomlInfo) error {
 	return nil
 }
 
-func setValue2Struct(v reflect.Value, fieldName string, value string) {
+func setValue2Struct(v reflect.Value, fieldName string, value string) error {
 	index := strings.Index(fieldName, ".")
 	if index == -1 && len(fieldName) == 0 {
-		return
+		return nil
 	}
 	fields := strings.Split(fieldName, ".")
 	var addressableVal reflect.Value
@@ -547,7 +546,7 @@ func setValue2Struct(v reflect.Value, fieldName string, value string) {
 				if d, err := time.ParseDuration(value); err == nil {
 					// killDelay treats raw values below one millisecond as a count of milliseconds.
 					field.SetInt(int64(d.Truncate(time.Millisecond)))
-					return
+					return nil
 				}
 			}
 			i, _ := strconv.ParseInt(value, 10, 64)
@@ -560,21 +559,19 @@ func setValue2Struct(v reflect.Value, fieldName string, value string) {
 			field.SetBool(b)
 		case reflect.Ptr:
 			if field.Type().Elem().Kind() != reflect.String {
-				log.Fatalf("unsupported pointer type %s", field.Type().Elem().Kind())
+				return fmt.Errorf("unsupported pointer type %s", field.Type().Elem().Kind())
 			}
 			v := reflect.New(field.Type().Elem())
 			v.Elem().SetString(value)
 			field.Set(v)
 		default:
-			log.Fatalf("unsupported type %s", v.FieldByName(fields[0]).Kind())
+			return fmt.Errorf("unsupported type %s", field.Kind())
 		}
-	} else if len(fields) == 0 {
-		return
-	} else {
-		field := addressableVal.FieldByName(fields[0])
-		s2 := fieldName[index+1:]
-		setValue2Struct(field, s2, value)
+		return nil
 	}
+	field := addressableVal.FieldByName(fields[0])
+	s2 := fieldName[index+1:]
+	return setValue2Struct(field, s2, value)
 }
 
 // flatConfig ...

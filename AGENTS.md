@@ -80,7 +80,8 @@ Guidelines for contributors and AI coding agents working in this repository.
 
 - Wrap errors with context: `fmt.Errorf("read config: %w", err)`.
 - Use `errors.Is/As` for comparisons, `errors.Join` for aggregates.
-- Avoid panics in packages; `log.Fatal` only at CLI entrypoints.
+- Avoid panics in packages; `log.Fatal` and `os.Exit` only at CLI entrypoints
+  (enforced by `forbidigo`).
 - Log via `mainLog`, `buildLog`, `runnerLog`, `watcherLog` in `runner`.
 - Keep log output concise and consistent with existing prefixes.
 
@@ -147,8 +148,9 @@ and must be updated in the same change — never leave them for a follow-up.
 ## Tooling and Linters
 
 - `make check` runs `hack/check.sh` -> `goimports` + `golangci-lint`.
-- Enabled linters include: `errcheck`, `revive`, `staticcheck`, `testifylint`, `unused`.
-- Fix lint warnings rather than suppressing unless clearly justified.
+- Enabled linters include: `errcheck`, `errorlint`, `forbidigo`, `revive`, `staticcheck`, `testifylint`, `unused`.
+- Fix lint warnings rather than suppressing unless clearly justified. A
+  `//nolint` must name the linter and give a reason (enforced by `nolintlint`).
 - Keep changes compatible with the current Go version in `go.mod`.
 
 ## Scope and Safety

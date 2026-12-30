@@ -489,7 +489,7 @@ func TestWithArgsSetsStartupBanner(t *testing.T) {
 		}
 		*info.Value = value
 
-		cfg.withArgs(args)
+		require.NoError(t, cfg.withArgs(args))
 
 		if cfg.Misc.StartupBanner == nil {
 			t.Fatal("startup_banner should be set")
@@ -509,7 +509,7 @@ func TestWithArgsSetsStartupBanner(t *testing.T) {
 		}
 		*info.Value = ""
 
-		cfg.withArgs(args)
+		require.NoError(t, cfg.withArgs(args))
 
 		if cfg.Misc.StartupBanner == nil {
 			t.Fatal("startup_banner should be set")
@@ -518,6 +518,29 @@ func TestWithArgsSetsStartupBanner(t *testing.T) {
 			t.Fatalf("startup_banner mismatch: got %q want empty", got)
 		}
 	})
+}
+
+// A flag bound to a field air cannot set must fail loading, not exit the process.
+func TestInitConfigUnsupportedFlagField(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), ".air.toml")
+	require.NoError(t, os.WriteFile(cfgPath, nil, 0o644))
+	field, ok := reflect.TypeFor[Config]().FieldByName("Build")
+	require.True(t, ok)
+	value := "x"
+	args := map[string]TomlInfo{"build": {fieldPath: "Build", field: field, Value: &value}}
+
+	for name, load := range map[string]func(string, map[string]TomlInfo) (*Config, error){
+		"run":     InitConfig,
+		"display": InitConfigForDisplay,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := load(cfgPath, args)
+			require.EqualError(t, err, "apply flag --build: unsupported type struct")
+			assert.Nil(t, cfg)
+		})
+	}
 }
 
 func TestWithArgsExplicitDefaultOverridesConfig(t *testing.T) {
@@ -548,7 +571,7 @@ stop_on_error = true
 		t.Fatalf("failed to parse flags: %v", err)
 	}
 
-	cfg.withArgs(args)
+	require.NoError(t, cfg.withArgs(args))
 
 	if cfg.Build.SendInterrupt {
 		t.Fatal("--build.send_interrupt false should override send_interrupt = true")

@@ -639,7 +639,7 @@ func TestSetStructValue(t *testing.T) {
 	t.Parallel()
 	c := Config{}
 	v := reflect.ValueOf(&c)
-	setValue2Struct(v, "TmpDir", "asdasd")
+	require.NoError(t, setValue2Struct(v, "TmpDir", "asdasd"))
 	assert.Equal(t, "asdasd", c.TmpDir)
 }
 
@@ -647,7 +647,7 @@ func TestNestStructValue(t *testing.T) {
 	t.Parallel()
 	c := Config{}
 	v := reflect.ValueOf(&c)
-	setValue2Struct(v, "Build.Cmd", "asdasd")
+	require.NoError(t, setValue2Struct(v, "Build.Cmd", "asdasd"))
 	assert.Equal(t, "asdasd", c.Build.Cmd)
 }
 
@@ -655,7 +655,7 @@ func TestNestStructArrayValue(t *testing.T) {
 	t.Parallel()
 	c := Config{}
 	v := reflect.ValueOf(&c)
-	setValue2Struct(v, "Build.ExcludeDir", "dir1,dir2")
+	require.NoError(t, setValue2Struct(v, "Build.ExcludeDir", "dir1,dir2"))
 	assert.Equal(t, []string{"dir1", "dir2"}, c.Build.ExcludeDir)
 }
 
@@ -667,8 +667,22 @@ func TestNestStructArrayValueOverride(t *testing.T) {
 		},
 	}
 	v := reflect.ValueOf(&c)
-	setValue2Struct(v, "Build.ExcludeDir", "dir1,dir2")
+	require.NoError(t, setValue2Struct(v, "Build.ExcludeDir", "dir1,dir2"))
 	assert.Equal(t, []string{"dir1", "dir2"}, c.Build.ExcludeDir)
+}
+
+func TestSetValue2StructUnsupportedField(t *testing.T) {
+	t.Parallel()
+	target := struct {
+		Count *int
+		Ratio float64
+	}{}
+	v := reflect.ValueOf(&target).Elem()
+	require.NoError(t, setValue2Struct(v, "", "1"))
+	require.EqualError(t, setValue2Struct(v, "Count", "1"), "unsupported pointer type int")
+	require.EqualError(t, setValue2Struct(v, "Ratio", "1"), "unsupported type float64")
+	assert.Nil(t, target.Count)
+	assert.Zero(t, target.Ratio)
 }
 
 func TestCheckIncludeFile(t *testing.T) {

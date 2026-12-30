@@ -307,7 +307,9 @@ func InitConfigForDisplay(path string, cmdArgs map[string]TomlInfo) (*Config, er
 		if err = validateArgs(cmdArgs); err != nil {
 			return nil, err
 		}
-		ret.withArgs(cmdArgs)
+		if err = ret.withArgs(cmdArgs); err != nil {
+			return nil, err
+		}
 	}
 	return ret, nil
 }
@@ -651,7 +653,9 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 		if err = validateArgs(args); err != nil {
 			return err
 		}
-		c.withArgs(args)
+		if err = c.withArgs(args); err != nil {
+			return err
+		}
 	}
 	cwd := os.Getenv(airWd)
 	if cwd != "" {
@@ -945,16 +949,18 @@ func resolveCommandPath(entry string) string {
 }
 
 // withArgs returns a new config with the given arguments added to the configuration.
-func (c *Config) withArgs(args map[string]TomlInfo) {
-	for _, value := range args {
+func (c *Config) withArgs(args map[string]TomlInfo) error {
+	for name, value := range args {
 		// Ignore values that match the default configuration.
 		// This ensures user-specified configurations are not overwritten by default values.
 		if value.changed() {
 			v := reflect.ValueOf(c)
-			setValue2Struct(v, value.fieldPath, *value.Value)
+			if err := setValue2Struct(v, value.fieldPath, *value.Value); err != nil {
+				return fmt.Errorf("apply flag --%s: %w", name, err)
+			}
 		}
 	}
-
+	return nil
 }
 
 // hasChangedArg reports whether the named CLI flag was supplied with a
