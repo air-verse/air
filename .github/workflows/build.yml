@@ -37,11 +37,13 @@ jobs:
         env:
           CI: "true"
         run: go install github.com/go-delve/delve/cmd/dlv@latest && go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
-      - name: Upload Coverage report to CodeCov
+      - name: Upload unit coverage to Codecov
         uses: codecov/codecov-action@v4.6.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          file: ./coverage.txt
+          files: ./coverage.txt
+          disable_search: true
+          flags: unit-${{ runner.os }}
           verbose: true
 
   unit_tests_windows:
@@ -70,6 +72,14 @@ jobs:
         env:
           CI: "true"
         run: go install github.com/go-delve/delve/cmd/dlv@latest && go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
+      - name: Upload unit coverage to Codecov
+        uses: codecov/codecov-action@v4.6.0
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.txt
+          disable_search: true
+          flags: unit-${{ runner.os }}
+          verbose: true
 
   push_to_docker_latest:
     name: Push master code to docker latest image

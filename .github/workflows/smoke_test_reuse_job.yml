@@ -2,6 +2,9 @@ name: Reusable smoke test
 
 on:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
     inputs:
       run_on:
         required: true
@@ -40,4 +43,19 @@ jobs:
         if: runner.os == 'Windows'
         run: go install .
       - name: E2E tests
-        run: go test -tags e2e ./e2e/... -v -count=1 -timeout=10m
+        shell: bash
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/air-coverage
+        run: |
+          mkdir -p "$GOCOVERDIR"
+          go test -tags e2e ./e2e/... -v -count=1 -timeout=10m
+          go tool covdata textfmt -i="$GOCOVERDIR" -o=coverage-e2e.txt
+          # covdata can succeed with no counters. Require hits in the real CLI.
+          grep -Eq '/main\.go:.* [1-9][0-9]*$' coverage-e2e.txt
+      - name: Upload E2E coverage to Codecov
+        uses: codecov/codecov-action@v4.6.0
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-e2e.txt
+          disable_search: true
+          flags: e2e-${{ runner.os }}
