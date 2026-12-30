@@ -1001,7 +1001,10 @@ func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 						close(c)
 					default:
 					}
-					e.binStopCh = nil
+					// The next bin may already be registered when it is started without a delay.
+					if e.binStopCh == shutdown {
+						e.binStopCh = nil
+					}
 				})
 				return
 			}
