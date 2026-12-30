@@ -315,12 +315,11 @@ func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 			if e.config.Build.FollowSymlink && (info.Mode()&os.ModeSymlink) > 0 {
 				// A link that can't be resolved has nothing to watch. Returning
 				// the error would leave the remaining files uncached.
+				var linkInfo os.FileInfo
 				link, err := filepath.EvalSymlinks(path)
-				if err != nil {
-					e.watcherDebug("can't follow symlink %s: %v", e.config.rel(path), err)
-					return nil
+				if err == nil {
+					linkInfo, err = os.Stat(link)
 				}
-				linkInfo, err := os.Stat(link)
 				if err != nil {
 					e.watcherDebug("can't follow symlink %s: %v", e.config.rel(path), err)
 					return nil
