@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,7 +42,7 @@ func TestEngineCacheFileChecksums(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -79,7 +80,7 @@ func TestEngineCacheFileChecksumsHiddenRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -119,7 +120,7 @@ func TestEngineCacheFileChecksumsPastExcludedSymlinks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -144,7 +145,7 @@ func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist")))
+	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist"), &sync.Map{}))
 }
 
 func TestEnginePrimeChecksumIgnoresUnreadableFile(t *testing.T) {

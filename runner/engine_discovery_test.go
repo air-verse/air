@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/air-verse/air/internal/filenotify"
@@ -97,6 +99,59 @@ func TestWatchTreeHiddenRootDirectory(t *testing.T) {
 	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
 }
 
+func TestWatchConfiguredDirsSymlinkCycle(t *testing.T) {
+	for _, tc := range []struct {
+		root string
+		self bool
+	}{
+		{root: "app"},
+		{root: ".myproject", self: true},
+	} {
+		t.Run(tc.root, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			root := filepath.Join(base, tc.root)
+			require.NoError(t, os.Mkdir(root, 0o755))
+			want := []string{root}
+			target := root
+			if !tc.self {
+				target = filepath.Join(base, ".shared")
+				require.NoError(t, os.Mkdir(target, 0o755))
+				if err := os.Symlink(target, filepath.Join(root, "shared")); err != nil {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+				want = append(want, target)
+			}
+			if err := os.Symlink(root, filepath.Join(target, "back")); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			// The checksum walk must continue past the link back to the root.
+			file := filepath.Join(target, "main.go")
+			writeFile(t, file, "package main\n")
+
+			cfg := defaultConfig()
+			cfg.Root = root
+			cfg.Build.FollowSymlink = true
+			cfg.Build.ExcludeUnchanged = true
+			cfg.Log.Silent = true
+			synctest.Test(t, func(t *testing.T) {
+				w := &uniqueAddTestWatcher{}
+				e := &Engine{
+					config:        &cfg,
+					watcher:       w,
+					watcherStopCh: make(chan bool),
+					fileChecksums: &checksumMap{m: make(map[string]string)},
+				}
+				defer close(e.watcherStopCh)
+				require.NoError(t, e.watchConfiguredDirs())
+				synctest.Wait()
+				require.ElementsMatch(t, want, w.added)
+				require.Contains(t, e.fileChecksums.m, file)
+			})
+		})
+	}
+}
+
 // A rule's include_dir inside the root is registered by the root walk. Walking it again as a
 // rule target must not Add it a second time: the polling watcher rejects that and startup fails
 // with "watch exists".
@@ -170,7 +225,7 @@ func TestWatchNewDirStaleRemoveKeepsPollingWatch(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external))
+	require.NoError(t, e.watchPath(external, &sync.Map{}))
 
 	// The directory exists again by the time the Remove event is handled.
 	e.watchNewDir(fsnotify.Event{Name: external, Op: fsnotify.Remove})
@@ -208,7 +263,7 @@ func TestWatchTreeContinuesPastAlreadyWatchedDir(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external))
+	require.NoError(t, e.watchPath(external, &sync.Map{}))
 
 	// nested/ appears while the directory is away; the restored tree is then
 	// walked again on the next Create event.
@@ -245,6 +300,7 @@ func (w *uniqueAddTestWatcher) Errors() <-chan error {
 func (w *uniqueAddTestWatcher) Add(name string) error {
 	for _, p := range w.added {
 		if p == name {
+			w.added = append(w.added, name)
 			return filenotify.ErrWatchExists
 		}
 	}
