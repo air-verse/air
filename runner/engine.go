@@ -190,6 +190,22 @@ func (e *Engine) watchConfiguredDirs() error {
 		}
 		seen[cleaned] = struct{}{}
 	}
+	// The walks skip directories left out by include_dir, exclude_dir or a leading dot,
+	// but an include_file there still has to be watched.
+	for _, file := range e.config.Build.IncludeFile {
+		path := filepath.Join(e.config.Root, file)
+		if _, ok := registered[path]; ok {
+			continue
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		// watchPath logs the error. One unreadable file must not keep air from starting.
+		if err := e.watchPath(path); err != nil {
+			continue
+		}
+		registered[path] = struct{}{}
+	}
 	return nil
 }
 
@@ -299,6 +315,11 @@ func (e *Engine) cacheFileChecksums(root string) error {
 		if !info.Mode().IsRegular() {
 			if e.isTmpDir(path) || e.isTestDataDir(path) || (path != root && isHiddenDirectory(path)) || e.isExcludeDir(path) {
 				e.watcherDebug("!exclude checksum %s", e.config.rel(path))
+				if !info.IsDir() {
+					// For a non-directory, such as a symlink named .env,
+					// SkipDir would skip the rest of its parent directory.
+					return nil
+				}
 				return filepath.SkipDir
 			}
 
@@ -424,8 +445,11 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 		return
 	}
 	// A rule can watch a directory the main build would have skipped.
-	// Keep the exclusion for unmatched files, including those in subdirectories.
+	// Unmatched files still follow the main build's directory filters.
 	if dir := filepath.Dir(filename); e.inRuleDir(dir) {
+		if included, _ := e.checkIncludeDir(dir); !included && !e.checkIncludeFile(filename) {
+			return
+		}
 		relDir := e.config.rel(dir)
 		for _, excluded := range e.config.Build.ExcludeDir {
 			if isSubPath(excluded, relDir) {

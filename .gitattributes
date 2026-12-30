@@ -1,0 +1,3 @@
+# Check out text files with LF on every platform. Git for Windows defaults to
+# core.autocrlf=true, and goimports reports CRLF Go files as unformatted.
+* text=auto eol=lf
