@@ -138,6 +138,7 @@ type cfgBuild struct {
 	Windows                *cfgBuildOverrides `toml:"windows,omitempty"`
 	Darwin                 *cfgBuildOverrides `toml:"darwin,omitempty"`
 	Linux                  *cfgBuildOverrides `toml:"linux,omitempty"`
+	entrypointFromPath     bool
 	regexCompiled          []*regexp.Regexp
 	includeDirAbs          []string
 	extraIncludeDirs       []string
@@ -693,6 +694,7 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 		if !filepath.IsAbs(entry) {
 			if resolved := resolveCommandPath(entry); resolved != "" {
 				entry = resolved
+				c.Build.entrypointFromPath = true
 			} else {
 				entry = joinPath(c.Root, entry)
 			}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -707,8 +708,10 @@ func (e *Engine) buildRun(stopCh <-chan struct{}) {
 			return
 		}
 	}
+	bin, oldBin := e.snapshotBuildOutput()
 	if output, err := e.building(stopCh); err != nil {
 		if e.buildCanceled(stopCh, "after build") {
+			e.removePartialBin(bin, oldBin)
 			return
 		}
 		e.buildLog("failed to build, error: %s", err.Error())
@@ -751,6 +754,73 @@ func (e *Engine) buildCanceled(stopCh <-chan struct{}, stage string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// Recognize simple go build commands, including the quoted paths Air generates.
+// Leave ambiguous shell commands alone rather than guessing which file they write.
+var goBuildOutput = regexp.MustCompile(`^go build -o[ =]("[\w./\\: -]+"|[\w./\\:-]+)(?:[ \t]+[\w./\\:]+)*$`)
+
+// snapshotBuildOutput only considers direct outputs in Air's temporary directory.
+// A command resolved through PATH or full_bin may launch a separately installed tool.
+func (e *Engine) snapshotBuildOutput() (string, os.FileInfo) {
+	bin := e.config.binPath()
+	if e.config.Build.entrypointFromPath || e.config.Build.FullBin != "" ||
+		filepath.Ext(bin) != ".exe" || filepath.Dir(bin) != filepath.Clean(e.config.tmpPath()) {
+		return "", nil
+	}
+
+	// Even a launcher inside tmp_dir can be a different file from the output.
+	match := goBuildOutput.FindStringSubmatch(e.config.Build.Cmd)
+	if match == nil {
+		return "", nil
+	}
+	output, err := filepath.Abs(strings.Trim(match[1], `"`))
+	if err != nil || output != bin {
+		return "", nil
+	}
+	return snapshotExecutable(bin)
+}
+
+func snapshotExecutable(bin string) (string, os.FileInfo) {
+	info, err := os.Lstat(bin)
+	if errors.Is(err, os.ErrNotExist) {
+		return bin, nil
+	}
+	// An unknown previous state is not evidence that the build created the file.
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil
+	}
+	return bin, info
+}
+
+// partialBinRemoveTimeout bounds how long to wait for a killed build to release the bin.
+const partialBinRemoveTimeout = time.Second
+
+// removePartialBin removes a .exe bin that a killed build changed. On Windows go build copies its
+// output into place, so a kill can leave a truncated bin. The build ID near its start survives, so
+// the next go build would consider it up to date and never repair it. oldBin describes the bin
+// before the build, nil if there was none; an unchanged bin is kept.
+func (e *Engine) removePartialBin(bin string, oldBin os.FileInfo) {
+	if bin == "" {
+		return
+	}
+	for deadline := time.Now().Add(partialBinRemoveTimeout); ; time.Sleep(20 * time.Millisecond) {
+		newBin, err := os.Lstat(bin)
+		if err != nil || !newBin.Mode().IsRegular() {
+			return
+		}
+		if oldBin != nil && newBin.Size() == oldBin.Size() && newBin.ModTime().Equal(oldBin.ModTime()) {
+			return
+		}
+		// The killed process may still hold the file for a moment.
+		if err = os.Remove(bin); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			e.buildLog("failed to remove partial %s, error: %s", e.config.rel(bin), err.Error())
+			return
+		}
 	}
 }
 

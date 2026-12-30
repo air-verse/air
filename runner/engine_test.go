@@ -1784,6 +1784,122 @@ func TestBuildRunKillsCanceledBuild(t *testing.T) {
 	}
 }
 
+func TestSnapshotExecutableStatError(t *testing.T) {
+	// An embedded NUL makes Lstat fail even when the test runs as root.
+	bin, _ := snapshotExecutable(filepath.Join(t.TempDir(), "invalid\x00.exe"))
+	assert.Empty(t, bin)
+}
+
+func TestSnapshotBuildOutput(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(root)
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.TmpDir = "build dir"
+	cfg.Build.Entrypoint = entrypoint{filepath.Join(cfg.tmpPath(), "main.exe")}
+	e := &Engine{config: &cfg}
+
+	cfg.Build.Cmd = `go build -o "./build dir/main.exe" .`
+	bin, _ := e.snapshotBuildOutput()
+	require.Equal(t, cfg.binPath(), bin)
+
+	cfg.Build.Cmd = "make build"
+	bin, _ = e.snapshotBuildOutput()
+	require.Empty(t, bin)
+
+	cfg.Build.Cmd = `go build -o "./build dir/main.exe" .` + "\nother"
+	bin, _ = e.snapshotBuildOutput()
+	require.Empty(t, bin)
+}
+
+// TestCanceledBuildRemovesPartialBin tests that a killed build does not leave a half-written .exe
+// behind. go build would consider it up to date, so the next build would run a broken bin.
+func TestCanceledBuildRemovesPartialBin(t *testing.T) {
+	tests := []struct {
+		name      string
+		bin       string
+		fromPath  bool
+		unchanged bool
+		missing   bool
+		chained   bool
+		wantKept  bool
+	}{
+		{name: "changed exe", bin: "tmp/main.exe"},
+		{name: "new exe", bin: "tmp/main.exe", missing: true},
+		{name: "exe written after semicolon", bin: "tmp/main.exe", missing: true, chained: true, wantKept: true},
+		{name: "unchanged exe", bin: "tmp/main.exe", unchanged: true, wantKept: true},
+		{name: "changed script", bin: "tmp/run.sh", wantKept: true},
+		{name: "outside tmp_dir", bin: "./tool.exe", wantKept: true},
+		{name: "PATH tool inside tmp_dir", bin: "tmp/dlv.exe", fromPath: true, wantKept: true},
+		{name: "explicit tool inside tmp_dir", bin: "tmp/dlv.exe", wantKept: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			t.Chdir(root)
+			require.NoError(t, os.Mkdir("tmp", 0o755))
+			if !tt.missing {
+				require.NoError(t, os.WriteFile(tt.bin, []byte("previous build"), 0o755))
+			}
+			entry := tt.bin
+			if tt.fromPath {
+				dir := filepath.Join(root, filepath.Dir(tt.bin))
+				t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				entry = filepath.Base(tt.bin)
+			}
+			cfg := defaultConfig()
+			cfg.Log.Silent = true
+			cfg.Build.Entrypoint = entrypoint{entry}
+			if tt.chained {
+				// The build fails. Only the command after the semicolon creates the exe.
+				cfg.Build.Cmd = "go build -o ./tmp/main.exe missing.go; echo tool > ./tmp/main.exe; echo started > started.txt; sleep 30"
+			} else {
+				// Hold a standalone go build open until the test cancels it.
+				name, script := "go", "#!/bin/sh\necho started > started.txt\nexec sleep 30\n"
+				if runtime.GOOS == PlatformWindows {
+					name, script = "go.cmd", "@echo started > started.txt\r\n@powershell -NoProfile -Command \"Start-Sleep 30\"\r\n"
+				}
+				require.NoError(t, os.WriteFile(name, []byte(script), 0o755))
+				t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+				cfg.Build.Cmd = "go build -o ./tmp/main.exe ."
+			}
+			require.NoError(t, cfg.preprocess(nil))
+			require.Equal(t, filepath.Join(root, tt.bin), cfg.binPath())
+			e, err := NewEngineWithConfig(&cfg, true)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = e.watcher.Close() })
+
+			stopCh := e.supersedeBuild()
+			done := make(chan struct{})
+			go func() {
+				e.buildRun(stopCh)
+				close(done)
+			}()
+			require.NoError(t, waitForCondition(t, 10*time.Second, func() bool {
+				_, err := os.Stat("started.txt")
+				return err == nil
+			}, "build to start"))
+			if !tt.unchanged && !tt.chained {
+				require.NoError(t, os.WriteFile(tt.bin, []byte("partial"), 0o755))
+			}
+			e.supersedeBuild()
+
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the canceled build should have been killed")
+			}
+			if tt.wantKept {
+				assert.FileExists(t, tt.bin)
+			} else {
+				assert.NoFileExists(t, tt.bin)
+			}
+		})
+	}
+}
+
 // TestRunBinRegistersBinBeforeReturning tests that a stopBin right after runBin stops the new bin.
 // runBin used to register the bin from a goroutine, so a quick stopBin could find nothing to stop.
 func TestRunBinRegistersBinBeforeReturning(t *testing.T) {
