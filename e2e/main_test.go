@@ -47,5 +47,13 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "build air: %v\n", err)
 		return 1
 	}
+	if os.Getenv("GOCOVERDIR") != "" {
+		// Write the shared coverage metadata file before parallel tests start.
+		// Later processes reuse it; on Windows, racing to create it fails.
+		if out, err := exec.Command(airBin, "-v").CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "write coverage metadata: %v\n%s", err, out)
+			return 1
+		}
+	}
 	return m.Run()
 }
