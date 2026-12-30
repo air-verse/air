@@ -107,7 +107,8 @@ Guidelines for contributors and AI coding agents working in this repository.
 
 - Config fields: edit `runner/config.go`, update parsing/defaults/tests.
 - CLI flags: update `runner/flag.go`, sync help text, update README usage.
-- Keep `air_example.toml` aligned with any config changes.
+- Keep `air_example.toml` aligned with any config changes
+  (enforced by `TestExampleConfigMatchesSchema`).
 - Behavior changes must include README updates and tests.
 - README updates cover the translations too — see "Translated READMEs".
 

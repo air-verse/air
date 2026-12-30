@@ -6,6 +6,8 @@
 # . or absolute path, please note that the directories following must be under root.
 root = "."
 tmp_dir = "tmp"
+# Directory of test fixtures under root. It is not watched.
+testdata_dir = "testdata"
 
 # Remove to not load any files whatsoever
 # Non-existing files are safely ignored
@@ -101,6 +103,8 @@ main_only = false
 silent = false
 
 [color]
+# Colorized output mode: "always", "auto" or "never".
+mode = "auto"
 # Customize each part's color. If no color found, use the raw app log.
 main = "magenta"
 watcher = "cyan"
