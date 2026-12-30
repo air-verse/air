@@ -83,3 +83,69 @@ func Test_sendSignalToProcessTree_ConcurrentSignalSending(t *testing.T) {
 		}
 	}
 }
+
+// Test_readChildPIDs_NonMainThread tests that a child forked by a non-main thread is found. dlv
+// starts the debugged program that way, in its own process group, so missing it leaves an orphan.
+func Test_readChildPIDs_NonMainThread(t *testing.T) {
+	started := make(chan *exec.Cmd)
+	var startLocked func()
+	startLocked = func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if syscall.Gettid() == os.Getpid() {
+			// This goroutine occupies the main thread, so a new one must run on another thread.
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				startLocked()
+			}()
+			<-done
+			return
+		}
+		cmd := exec.Command("sleep", "60")
+		if err := cmd.Start(); err != nil {
+			t.Errorf("failed to start command: %v", err)
+			cmd = nil
+		}
+		started <- cmd
+		// Keep the thread alive until the test has looked up its child.
+		<-started
+	}
+	go startLocked()
+
+	cmd := <-started
+	defer close(started)
+	require.NotNil(t, cmd)
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+
+	children, err := readChildPIDs(os.Getpid())
+	require.NoError(t, err)
+	require.Contains(t, children, cmd.Process.Pid)
+}
+
+// Test_killCmd_WaitsForDescendants tests that killCmd returns only after the whole process tree has
+// exited. A descendant that is still exiting holds its ports, which breaks the restarted bin.
+func Test_killCmd_WaitsForDescendants(t *testing.T) {
+	e := Engine{config: &Config{}}
+	cmd, _, _, err := e.startCmd("for i in $(seq 50); do sleep 60 & done; wait")
+	require.NoError(t, err)
+
+	var descendants []int
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		descendants, _ = collectDescendantPIDs(cmd.Process.Pid)
+		return len(descendants) == 50
+	}, "descendants to start"))
+
+	_, err = e.killCmd(cmd)
+	var running []int
+	for _, pid := range descendants {
+		if !processExited(pid) {
+			running = append(running, pid)
+		}
+	}
+	require.NoError(t, err)
+	require.Empty(t, running, "descendants still running after killCmd returned")
+}
