@@ -322,7 +322,7 @@ include_ext = ["templ"]
 cmd = "templ generate"
 ```
 
-A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
+A file matched by a rule runs the rule's `cmd` and never triggers a rebuild, even if it would also match the main build's watch settings. Rule directories are watched even when listed in `exclude_dir`. So are the files a rule names in `include_file`, if they exist when Air starts. Other files in those excluded directories and their subdirectories still do not trigger the main build. If a rule's command generates files the main build watches (for example, `templ generate` writing `.go` files), the rebuild follows naturally.
 
 A rule's `include_dir` does not expand the main build's `include_dir`. For example, if the main build only watches `backend`, the `assets` rule still runs for `web/app.js`, but editing `web/index.html` does not rebuild the app.
 

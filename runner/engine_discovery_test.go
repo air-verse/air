@@ -381,3 +381,117 @@ func TestWatchConfiguredDirsUnwatchableIncludeFileInSkippedDir(t *testing.T) {
 
 	require.NoError(t, e.watchConfiguredDirs())
 }
+
+func TestWatchConfiguredDirsRuleIncludeFileInSkippedDir(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		file  string
+		build func(*cfgBuild)
+	}{
+		{name: "outside include_dir", file: "api/openapi.yaml", build: func(b *cfgBuild) { b.IncludeDir = []string{"cmd"} }},
+		{name: "in exclude_dir", file: "assets/openapi.yaml"},
+		{name: "in hidden dir", file: ".config/openapi.yaml"},
+	} {
+		for _, poll := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s poll=%v", tc.name, poll), func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.Mkdir(filepath.Join(root, "cmd"), 0o755))
+				path := filepath.Join(root, filepath.FromSlash(tc.file))
+				require.NoError(t, os.Mkdir(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+
+				cfg := defaultConfig()
+				cfg.Root = root
+				cfg.Build.Poll = poll
+				cfg.Build.Rules = []cfgRule{{Cmd: "unused", IncludeFile: []string{tc.file}}}
+				if tc.build != nil {
+					tc.build(&cfg.Build)
+				}
+				cfg.Build.normalizeIncludeDirs(root)
+				require.NoError(t, cfg.Build.normalizeRules(root))
+
+				e, err := NewEngineWithConfig(&cfg, false)
+				require.NoError(t, err)
+				t.Cleanup(func() {
+					close(e.exitCh)
+					close(e.watcherStopCh)
+					// Closing the watcher under a running watch goroutine panics it.
+					require.Eventually(t, func() bool {
+						e.mu.RLock()
+						defer e.mu.RUnlock()
+						return e.watchers == 0
+					}, 3*time.Second, 10*time.Millisecond)
+					require.NoError(t, e.watcher.Close())
+				})
+				require.NoError(t, e.watchConfiguredDirs())
+
+				// A different size, so polling sees it even with coarse file timestamps.
+				require.NoError(t, os.WriteFile(path, []byte("v: 200\n"), 0o644))
+				select {
+				case filename := <-e.ruleEventChs[0]:
+					require.Equal(t, path, filename)
+				case <-time.After(3 * time.Second):
+					t.Fatal("editing the rule's include_file did not queue an event")
+				}
+			})
+		}
+	}
+}
+
+func TestWatchConfiguredDirsRuleIncludeFileWatches(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"docs/api.yaml", "assets/api.yaml", "assets/skip.yaml", "assets/other.yaml"} {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("v: 1\n"), 0o644))
+	}
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{
+		{Cmd: "unused", IncludeFile: []string{"docs/api.yaml", "assets/api.yaml", "assets/skip.yaml", "assets/missing.yaml"}, ExcludeRegex: []string{`skip\.yaml$`}},
+		// other.yaml is not under this rule's include_dir, so the rule never matches it.
+		{Cmd: "unused", IncludeDir: []string{"docs"}, IncludeFile: []string{"assets/other.yaml"}},
+	}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+
+	w := notifyAddWatcher{added: make(chan string, 10)}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		ruleEventChs:  []chan string{make(chan string, 5), make(chan string, 5)},
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+	require.NoError(t, e.watchConfiguredDirs())
+	var added []string
+	for len(w.added) > 0 {
+		added = append(added, <-w.added)
+	}
+
+	// docs is watched as a directory, so its file needs no watch of its own.
+	file := filepath.Join(root, "assets", "api.yaml")
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "docs"), file}, added)
+
+	// An atomic save replaces the file and ends its own watch, so it has to be added again.
+	e.queueFileEvent(file, true, false)
+	require.Equal(t, file, <-e.ruleEventChs[0])
+	select {
+	case path := <-w.added:
+		require.Equal(t, file, path)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the rule's include_file was not watched again")
+	}
+}
+
+// notifyAddWatcher sends every path registered with Add to added.
+type notifyAddWatcher struct {
+	discoveryTestWatcher
+	added chan string
+}
+
+func (w notifyAddWatcher) Add(name string) error {
+	w.added <- name
+	return nil
+}

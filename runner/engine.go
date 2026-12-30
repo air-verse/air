@@ -53,6 +53,9 @@ type Engine struct {
 	mu            sync.RWMutex
 	watchers      uint
 	fileChecksums *checksumMap
+	// ownWatchRuleFiles holds the rule include_file paths that are watched as single files, because
+	// their directory is not watched. They have to be rewatched after an atomic editor save.
+	ownWatchRuleFiles sync.Map
 
 	ll sync.Mutex // lock for logger
 
@@ -191,9 +194,24 @@ func (e *Engine) watchConfiguredDirs() error {
 		seen[cleaned] = struct{}{}
 	}
 	// The walks skip directories left out by include_dir, exclude_dir or a leading dot,
-	// but an include_file there still has to be watched.
+	// but an include_file there still has to be watched, for the main build and for rules.
+	files := make([]string, 0, len(e.config.Build.IncludeFile))
 	for _, file := range e.config.Build.IncludeFile {
-		path := filepath.Join(e.config.Root, file)
+		files = append(files, filepath.Join(e.config.Root, file))
+	}
+	for i := range e.config.Build.Rules {
+		rule := &e.config.Build.Rules[i]
+		for _, file := range rule.IncludeFile {
+			path := filepath.Join(e.config.Root, file)
+			// A watched directory already reports the file.
+			if _, ok := registered[filepath.Dir(path)]; ok || !e.ruleMatches(rule, path) {
+				continue
+			}
+			e.ownWatchRuleFiles.Store(path, struct{}{})
+			files = append(files, path)
+		}
+	}
+	for _, path := range files {
 		if _, ok := registered[path]; ok {
 			continue
 		}
@@ -434,6 +452,9 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 	// discovered when a newly watched directory already contains them.
 	if idx := e.matchRuleIndex(filename); idx >= 0 {
 		e.watcherDebug("%s matches rule %s", e.config.rel(filename), e.config.Build.Rules[idx].Name)
+		if _, ok := e.ownWatchRuleFiles.Load(filename); ok && rewatch {
+			go e.rewatchFile(filename)
+		}
 		select {
 		case e.ruleEventChs[idx] <- filename:
 		default:
