@@ -1784,30 +1784,58 @@ func TestBuildRunKillsCanceledBuild(t *testing.T) {
 	}
 }
 
+func TestSnapshotBuildOutputStatError(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	// An embedded NUL makes Lstat fail even when the test runs as root.
+	cfg.Build.Entrypoint = entrypoint{filepath.Join(cfg.tmpPath(), "invalid\x00.exe")}
+	e := &Engine{config: &cfg}
+	bin, _ := e.snapshotBuildOutput()
+	assert.Empty(t, bin)
+}
+
 // TestCanceledBuildRemovesPartialBin tests that a killed build does not leave a half-written .exe
 // behind. go build would consider it up to date, so the next build would run a broken bin.
 func TestCanceledBuildRemovesPartialBin(t *testing.T) {
 	tests := []struct {
-		name     string
-		bin      string
-		cmd      string
-		wantKept bool
+		name      string
+		bin       string
+		fromPath  bool
+		unchanged bool
+		missing   bool
+		wantKept  bool
 	}{
-		// Both sh and PowerShell run these.
-		{name: "changed exe", bin: "main.exe", cmd: "echo partial > main.exe; echo x > started.txt; sleep 30"},
-		{name: "unchanged exe", bin: "main.exe", cmd: "echo x > started.txt; sleep 30", wantKept: true},
-		{name: "changed script", bin: "run.sh", cmd: "echo edited > run.sh; echo x > started.txt; sleep 30", wantKept: true},
+		{name: "changed exe", bin: "tmp/main.exe"},
+		{name: "new exe", bin: "tmp/main.exe", missing: true},
+		{name: "unchanged exe", bin: "tmp/main.exe", unchanged: true, wantKept: true},
+		{name: "changed script", bin: "tmp/run.sh", wantKept: true},
+		{name: "outside tmp_dir", bin: "./tool.exe", wantKept: true},
+		{name: "PATH tool inside tmp_dir", bin: "tmp/dlv.exe", fromPath: true, wantKept: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			chdir(t, t.TempDir())
-			e, err := NewEngine("", nil, true)
+			root, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
-			e.config.Log.Silent = true
-			e.config.Build.Cmd = tt.cmd
-			e.config.Build.Entrypoint = entrypoint{}
-			e.config.Build.Bin = tt.bin
-			require.NoError(t, os.WriteFile(tt.bin, []byte("previous build"), 0o755))
+			t.Chdir(root)
+			require.NoError(t, os.Mkdir("tmp", 0o755))
+			if !tt.missing {
+				require.NoError(t, os.WriteFile(tt.bin, []byte("previous build"), 0o755))
+			}
+			entry := tt.bin
+			if tt.fromPath {
+				dir := filepath.Join(root, filepath.Dir(tt.bin))
+				t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				entry = filepath.Base(tt.bin)
+			}
+			cfg := defaultConfig()
+			cfg.Log.Silent = true
+			cfg.Build.Entrypoint = entrypoint{entry}
+			// Both sh and PowerShell run this command.
+			cfg.Build.Cmd = "echo x > started.txt; sleep 30"
+			require.NoError(t, cfg.preprocess(nil))
+			require.Equal(t, filepath.Join(root, tt.bin), cfg.binPath())
+			e, err := NewEngineWithConfig(&cfg, true)
+			require.NoError(t, err)
 
 			stopCh := e.supersedeBuild()
 			done := make(chan struct{})
@@ -1819,6 +1847,9 @@ func TestCanceledBuildRemovesPartialBin(t *testing.T) {
 				_, err := os.Stat("started.txt")
 				return err == nil
 			}, "build to start"))
+			if !tt.unchanged {
+				require.NoError(t, os.WriteFile(tt.bin, []byte("partial"), 0o755))
+			}
 			e.supersedeBuild()
 
 			select {

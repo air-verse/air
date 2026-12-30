@@ -273,6 +273,8 @@ entrypoint = [
 ]
 ```
 
+If a build is canceled, Air removes a new or changed `.exe` entrypoint directly inside `tmp_dir` to prevent the next build from reusing a partial executable. Air skips this cleanup for commands found through `PATH` or configured with `build.full_bin`.
+
 ### Environment files
 
 Air can automatically load environment variables from `.env` files before both building and running when `env_files` is configured.

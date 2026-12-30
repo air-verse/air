@@ -707,10 +707,10 @@ func (e *Engine) buildRun(stopCh <-chan struct{}) {
 			return
 		}
 	}
-	oldBin, _ := os.Stat(e.config.binPath())
+	bin, oldBin := e.snapshotBuildOutput()
 	if output, err := e.building(stopCh); err != nil {
 		if e.buildCanceled(stopCh, "after build") {
-			e.removePartialBin(oldBin)
+			e.removePartialBin(bin, oldBin)
 			return
 		}
 		e.buildLog("failed to build, error: %s", err.Error())
@@ -756,6 +756,26 @@ func (e *Engine) buildCanceled(stopCh <-chan struct{}, stage string) bool {
 	}
 }
 
+// snapshotBuildOutput only considers direct outputs in Air's temporary directory.
+// A command resolved through PATH or full_bin may launch a separately installed tool.
+func (e *Engine) snapshotBuildOutput() (string, os.FileInfo) {
+	bin := e.config.binPath()
+	if e.config.Build.entrypointFromPath || e.config.Build.FullBin != "" ||
+		filepath.Ext(bin) != ".exe" || filepath.Dir(bin) != filepath.Clean(e.config.tmpPath()) {
+		return "", nil
+	}
+
+	info, err := os.Lstat(bin)
+	if errors.Is(err, os.ErrNotExist) {
+		return bin, nil
+	}
+	// An unknown previous state is not evidence that the build created the file.
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil
+	}
+	return bin, info
+}
+
 // partialBinRemoveTimeout bounds how long to wait for a killed build to release the bin.
 const partialBinRemoveTimeout = time.Second
 
@@ -763,15 +783,13 @@ const partialBinRemoveTimeout = time.Second
 // output into place, so a kill can leave a truncated bin. The build ID near its start survives, so
 // the next go build would consider it up to date and never repair it. oldBin describes the bin
 // before the build, nil if there was none; an unchanged bin is kept.
-func (e *Engine) removePartialBin(oldBin os.FileInfo) {
-	bin := e.config.binPath()
-	// Other entrypoints may be scripts, which the user can edit during a build.
-	if filepath.Ext(bin) != ".exe" {
+func (e *Engine) removePartialBin(bin string, oldBin os.FileInfo) {
+	if bin == "" {
 		return
 	}
 	for deadline := time.Now().Add(partialBinRemoveTimeout); ; time.Sleep(20 * time.Millisecond) {
-		newBin, err := os.Stat(bin)
-		if err != nil {
+		newBin, err := os.Lstat(bin)
+		if err != nil || !newBin.Mode().IsRegular() {
 			return
 		}
 		if oldBin != nil && newBin.Size() == oldBin.Size() && newBin.ModTime().Equal(oldBin.ModTime()) {
