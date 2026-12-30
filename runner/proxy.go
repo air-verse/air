@@ -156,13 +156,34 @@ func (p *Proxy) injectLiveReload(resp *http.Response) (string, bool, error) {
 	page := buf.String()
 
 	// the script will be injected before the end of the body tag. In case the tag is missing, the injection will be skipped with no error.
-	body := strings.LastIndex(page, "</body>")
+	body := lastBodyCloseIndex(page)
 	if body == -1 {
 		return page, decoded, nil
 	}
 
 	script := "<script>" + ProxyScript + "</script>"
 	return page[:body] + script + page[body:], decoded, nil
+}
+
+// lastBodyCloseIndex returns the index of the last closing body tag in page,
+// or -1 if there is none. HTML tag names are case-insensitive and whitespace
+// may precede the closing bracket, so "</BODY >" counts as well as "</body>".
+func lastBodyCloseIndex(page string) int {
+	const tag = "</body"
+	last := -1
+	for i := 0; i+len(tag) <= len(page); i++ {
+		if page[i] != '<' || !strings.EqualFold(page[i:i+len(tag)], tag) {
+			continue
+		}
+		j := i + len(tag)
+		for j < len(page) && (page[j] == ' ' || page[j] == '\t' || page[j] == '\n' || page[j] == '\r' || page[j] == '\f') {
+			j++
+		}
+		if j < len(page) && page[j] == '>' {
+			last = i
+		}
+	}
+	return last
 }
 
 func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +279,7 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		resp.StatusCode == http.StatusNotModified
 
 	// Handle non-HTML responses
-	if noBody || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+	if noBody || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {
