@@ -64,6 +64,35 @@ func TestStopBinCancelsPendingRerun(t *testing.T) {
 	}
 }
 
+// TestStopBinAfterRerunWithoutDelay tests that a bin started again with no rerun_delay is stopped.
+// The exit of the first run used to clear the stop channel of the second one.
+func TestStopBinAfterRerunWithoutDelay(t *testing.T) {
+	tmpDir := t.TempDir()
+	chdir(t, tmpDir)
+	engine, err := NewEngine("", nil, true)
+	require.NoError(t, err)
+	engine.config.Log.Silent = true
+	engine.config.Build.Entrypoint = entrypoint{}
+	// The first run exits at once, the second one keeps running.
+	engine.config.Build.Bin = `sh -c 'if [ -e ran ]; then echo $$ > pid; exec sleep 60; fi; touch ran'`
+	engine.config.Build.Rerun = true
+	engine.config.Build.RerunDelay = 0
+
+	require.NoError(t, engine.runBin())
+	var pid int
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		data, _ := os.ReadFile(filepath.Join(tmpDir, "pid"))
+		_, err := fmt.Sscan(string(data), &pid)
+		return err == nil
+	}, "second run"))
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	engine.stopBin()
+	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
+		return syscall.Kill(pid, 0) != nil
+	}, "second run to stop"))
+}
+
 // TestOverlappingBuildsLeaveOneRunningBin tests that overlapping builds leave exactly one bin
 // running, the newest. This is a regression test for issue #947: a superseded build could keep
 // running alongside a newer one, and both started a bin.
