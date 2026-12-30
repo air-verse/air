@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,6 +99,45 @@ func TestInitWritesWorkingConfig(t *testing.T) {
 	port := freePort(t)
 	startAir(t, dir, []string{"PORT=" + port})
 	waitForBody(t, "http://127.0.0.1:"+port, "v1")
+}
+
+// A second init must fail and leave the existing config alone.
+func TestInitKeepsExistingConfig(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".air.toml")
+	const content = "tmp_dir = \"mine\"\n"
+	writeFile(t, cfgPath, content)
+	res := runAir(t, dir, nil, "init")
+	assert.Equal(t, 1, res.exitCode)
+	assert.Contains(t, res.stderr, "Failed writing default config: configuration already exists")
+	got, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(got))
+}
+
+func TestMissingRootFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// An absolute tmp_dir keeps air from creating the root along with it.
+	writeFile(t, filepath.Join(dir, ".air.toml"), fmt.Sprintf("root = %q\ntmp_dir = %q\n",
+		filepath.Join(dir, "missing"), filepath.Join(dir, "tmp")))
+	res := runAir(t, dir, nil)
+	assert.Equal(t, 1, res.exitCode)
+	assert.Contains(t, res.stdout+res.stderr, "failed to watch")
+}
+
+func TestUncreatableTmpDirFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// A dangling link looks missing to air, but no directory can be created over it.
+	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "tmp")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeFile(t, filepath.Join(dir, ".air.toml"), "tmp_dir = \"tmp\"\n")
+	res := runAir(t, dir, nil)
+	assert.Equal(t, 1, res.exitCode)
+	assert.Contains(t, res.stdout+res.stderr, "failed to mkdir")
 }
 
 func TestConfigFlagLoadsCustomFile(t *testing.T) {
