@@ -109,6 +109,22 @@ func TestRuleMatches(t *testing.T) {
 	assert.False(t, e.inRuleDir(filepath.Join(root, "cmd")))
 }
 
+func TestRuleExcludeRegexMatchesSlashPaths(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{{
+		Cmd:          "true",
+		IncludeExt:   []string{"js"},
+		ExcludeRegex: []string{`web/gen/`},
+	}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+	e := &Engine{config: &cfg}
+
+	assert.Equal(t, -1, e.matchRuleIndex(filepath.Join(root, "web", "gen", "app.js")))
+	assert.Equal(t, 0, e.matchRuleIndex(filepath.Join(root, "web", "app.js")))
+}
+
 func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {
 	root := t.TempDir()
 	cfg := defaultConfig()

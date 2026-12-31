@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -67,6 +68,24 @@ func TestWatching(t *testing.T) {
 	err = engine.watching(filepath.Join(path, "_testdata", "watching"))
 	if err != nil {
 		t.Fatalf("Should not be fail: %s.", err)
+	}
+}
+
+func TestExcludeRegexMatchesPathSeparators(t *testing.T) {
+	native := regexp.QuoteMeta(filepath.Join("web", "gen"))
+	for _, pattern := range []string{"web/gen/", native} {
+		cfg := defaultConfig()
+		cfg.Build.ExcludeRegex = []string{pattern}
+		require.NoError(t, cfg.preprocess(nil))
+		engine := &Engine{config: &cfg}
+
+		excluded, err := engine.isExcludeRegex(filepath.Join("web", "gen", "x.html"))
+		require.NoError(t, err)
+		assert.True(t, excluded, "pattern: %s", pattern)
+
+		excluded, err = engine.isExcludeRegex(filepath.Join("web", "page.html"))
+		require.NoError(t, err)
+		assert.False(t, excluded, "pattern: %s", pattern)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -219,13 +220,23 @@ func (e *Engine) isBinPath(path string) bool {
 	return absPath == absBinPath
 }
 
+// matchPathRegex reports whether re matches path as given or with forward
+// slashes, so patterns such as "web/gen/" also work on Windows.
+func matchPathRegex(re *regexp.Regexp, path string) bool {
+	if re.MatchString(path) {
+		return true
+	}
+	slashed := filepath.ToSlash(path)
+	return slashed != path && re.MatchString(slashed)
+}
+
 func (e *Engine) isExcludeRegex(path string) (bool, error) {
 	regexes, err := e.config.Build.RegexCompiled()
 	if err != nil {
 		return false, err
 	}
 	for _, re := range regexes {
-		if re.Match([]byte(path)) {
+		if matchPathRegex(re, path) {
 			return true, nil
 		}
 	}
