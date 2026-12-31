@@ -1397,3 +1397,10 @@ func TestProxyResponseWriteFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectContentEncodingMultipleHeaderValues(t *testing.T) {
+	header := http.Header{}
+	header.Add("Content-Encoding", "gzip")
+	header.Add("Content-Encoding", "br")
+	assert.Equal(t, encodingNone, detectContentEncoding(header))
+}
