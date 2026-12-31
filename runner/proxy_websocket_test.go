@@ -155,6 +155,55 @@ func TestProxy_proxyHandler_WebSocketRejectedByApp(t *testing.T) {
 	assert.Equal(t, "bad origin\n", string(body))
 }
 
+// hijackableRecorder is a response recorder whose connection can be taken over.
+type hijackableRecorder struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+}
+
+func (r *hijackableRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return r.conn, bufio.NewReadWriter(bufio.NewReader(r.conn), bufio.NewWriter(r.conn)), nil
+}
+
+func TestTunnelWebSocket_AppConnectionNotWritable(t *testing.T) {
+	w := httptest.NewRecorder()
+	tunnelWebSocket(w, &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: http.NoBody})
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), "app connection is not writable")
+}
+
+func TestTunnelWebSocket_ClientConnectionNotHijackable(t *testing.T) {
+	app, appPeer := net.Pipe()
+	defer app.Close()
+	defer appPeer.Close()
+
+	w := httptest.NewRecorder()
+	tunnelWebSocket(w, &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: app})
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), "unable to take over the connection")
+}
+
+func TestTunnelWebSocket_ClientGoneBeforeHandshake(t *testing.T) {
+	app, appPeer := net.Pipe()
+	defer app.Close()
+	defer appPeer.Close()
+	client, clientPeer := net.Pipe()
+	defer client.Close()
+	require.NoError(t, clientPeer.Close())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w := &hijackableRecorder{ResponseRecorder: httptest.NewRecorder(), conn: client}
+		tunnelWebSocket(w, &http.Response{StatusCode: http.StatusSwitchingProtocols, Body: app})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tunnel kept waiting for the app after the client left")
+	}
+}
+
 func TestIsWebSocketUpgrade(t *testing.T) {
 	tests := []struct {
 		name       string
