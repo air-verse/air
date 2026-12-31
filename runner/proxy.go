@@ -345,7 +345,11 @@ func canRetry(method string, err error) bool {
 // detectContentEncoding determines the content encoding type from HTTP headers.
 // Returns encodingNone for unsupported or multiple encodings (e.g., "gzip, br").
 func detectContentEncoding(header http.Header) contentEncoding {
-	encoding := header.Get("Content-Encoding")
+	values := header.Values("Content-Encoding")
+	if len(values) != 1 {
+		return encodingNone
+	}
+	encoding := values[0]
 	if encoding == "" {
 		return encodingNone
 	}
