@@ -249,10 +249,15 @@ func TestCheckChange(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, subdir2, "file2"), []byte("changed"), 0o600))
 	f2_2 := stat(subdir2, "file2")
 
+	require.NoError(t, os.WriteFile(filepath.Join(dir, subdir2, "file0"), []byte("changed"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Join(dir, subdir2, "file0"), 0o400))
+	f0_2 := stat(subdir2, "file0")
+
 	require.Equal(t, fsnotify.Remove, checkChange(f0, nil))
 	require.Equal(t, fsnotify.Create, checkChange(nil, f0))
 	require.Equal(t, fsnotify.Chmod, checkChange(f1, f1_2))
 	require.Equal(t, fsnotify.Write, checkChange(f2, f2_2))
+	require.Equal(t, fsnotify.Write, checkChange(f0, f0_2), "a write must not be hidden by a mode change")
 	require.Equal(t, fsnotify.Op(0), checkChange(nil, nil))
 	require.Equal(t, fsnotify.Op(0), checkChange(d1, f1))
 	require.Equal(t, fsnotify.Op(0), checkChange(f1, d1))
