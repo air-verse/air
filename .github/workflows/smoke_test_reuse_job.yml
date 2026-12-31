@@ -53,7 +53,7 @@ jobs:
           # covdata can succeed with no counters. Require hits in the real CLI.
           grep -Eq '/main\.go:.* [1-9][0-9]*$' coverage-e2e.txt
       - name: Upload E2E coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-e2e.txt
