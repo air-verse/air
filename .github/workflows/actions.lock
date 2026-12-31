@@ -23,7 +23,7 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v4.4.0'
-        - 'goreleaser/goreleaser-action@v5.1.0'
+        - 'goreleaser/goreleaser-action@v7.3.0'
     '.github/workflows/smoke_test.yml': []
     '.github/workflows/smoke_test_reuse_job.yml':
         - 'actions/checkout@v7.0.1'
@@ -99,8 +99,8 @@ dependencies:
         commit: 'sha1-7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
         owner_id: 35628013
         repo_id: 232539879
-    'goreleaser/goreleaser-action@v5.1.0':
-        ref: 'v5.1.0'
-        commit: 'sha1-5742e2a039330cbb23ebf35f046f814d4c6ff811'
+    'goreleaser/goreleaser-action@v7.3.0':
+        ref: 'v7.3.0'
+        commit: 'sha1-a4f02ab5355a589de60d917a659ce617ed19b3de'
         owner_id: 24697112
         repo_id: 209873006
