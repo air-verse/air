@@ -18,7 +18,6 @@ var (
 	cfgPath     string
 	debugMode   bool
 	showVersion bool
-	colorMode   string
 	cmdArgs     map[string]runner.TomlInfo
 )
 
@@ -44,7 +43,6 @@ func parseFlag(args []string) {
 	cmd := flag.CommandLine
 	cmdArgs = runner.ParseConfigFlag(cmd)
 	cmd.Func("color", "colored output: auto (default), always, never", func(mode string) error {
-		colorMode = mode
 		return cmd.Set("color.mode", mode)
 	})
 	// CommandLine exits on a parse error, so Parse never returns one.
@@ -125,10 +123,11 @@ func printVersionOutput(cfg *runner.Config) {
 }
 
 func main() {
-	switch colorMode {
+	// -color and --color.mode set the same flag, so this is the last one passed.
+	switch mode := flag.Lookup("color.mode").Value.String(); mode {
 	case "always", "never", "auto", "":
 	default:
-		log.Fatalf("unsupported color mode: %s. Expected always, auto, or never", colorMode)
+		log.Fatalf("unsupported color mode: %s. Expected always, auto, or never", mode)
 	}
 
 	if showVersion {
