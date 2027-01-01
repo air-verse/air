@@ -349,9 +349,7 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 	// mergo skips zero values, which would drop an explicit keep_scroll = false.
 	ret.Screen = cfg.Screen
 
-	if err = applyPlatformOverrides(ret); err != nil {
-		return nil, false, err
-	}
+	applyBuildOverrides(&ret.Build, platformBuildOverrides(&ret.Build, runtime.GOOS))
 	return ret, fromFile, nil
 }
 
@@ -487,27 +485,10 @@ func defaultConfig() Config {
 }
 
 func applyPlatformDefaults(cfg *Config, goos string) {
-	if cfg == nil {
-		return
-	}
 	if goos == PlatformWindows {
 		cfg.Build.Bin = `tmp\main.exe`
 		cfg.Build.Cmd = "go build -o ./tmp/main.exe ."
 	}
-}
-
-func applyPlatformOverrides(cfg *Config) error {
-	if cfg == nil {
-		return nil
-	}
-
-	override := platformBuildOverrides(&cfg.Build, runtime.GOOS)
-	if override == nil {
-		return nil
-	}
-
-	applyBuildOverrides(&cfg.Build, override)
-	return nil
 }
 
 func platformBuildOverrides(build *cfgBuild, goos string) *cfgBuildOverrides {
@@ -527,7 +508,7 @@ func platformBuildOverrides(build *cfgBuild, goos string) *cfgBuildOverrides {
 }
 
 func applyBuildOverrides(build *cfgBuild, override *cfgBuildOverrides) {
-	if build == nil || override == nil {
+	if override == nil {
 		return
 	}
 	if override.PreCmd != nil {
@@ -554,18 +535,12 @@ func applyBuildOverrides(build *cfgBuild, override *cfgBuildOverrides) {
 }
 
 func setEntrypointFromBin(cfg *Config) {
-	if cfg == nil {
-		return
-	}
 	if len(cfg.Build.Entrypoint) == 0 && cfg.Build.Bin != "" {
 		cfg.Build.Entrypoint = entrypoint{cfg.Build.Bin}
 	}
 }
 
 func addPlatformOverridesForInit(cfg *Config, goos string) {
-	if cfg == nil {
-		return
-	}
 	platformConfig := defaultConfigForOS(goos)
 	setEntrypointFromBin(&platformConfig)
 	override := buildOverridesFromDiff(cfg.Build, platformConfig.Build)
@@ -987,9 +962,6 @@ func hasChangedArg(args map[string]TomlInfo, key string) bool {
 // binExplicit must be true to warn, so plain `air` with no config or flags
 // stays quiet about a default the user never set.
 func warnDeprecatedBin(cfg *Config, binExplicit bool) {
-	if cfg == nil {
-		return
-	}
 	if !binExplicit {
 		return
 	}
