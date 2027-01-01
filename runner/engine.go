@@ -296,10 +296,8 @@ func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 			if info == nil {
 				return err
 			}
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return err
+			// Walk only reports an error with info for a directory it cannot list.
+			return filepath.SkipDir
 		}
 
 		if !info.Mode().IsRegular() {
@@ -338,10 +336,7 @@ func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 			return nil
 		}
 
-		excludeRegex, err := e.isExcludeRegex(path)
-		if err != nil {
-			return err
-		}
+		excludeRegex, _ := e.isExcludeRegex(path)
 		if excludeRegex {
 			e.watcherDebug("!exclude checksum %s", e.config.rel(path))
 			return nil
@@ -712,8 +707,7 @@ func (e *Engine) buildRun(stopCh <-chan struct{}) {
 
 	e.loadEnvFile()
 
-	var err error
-	if err = e.runPreCmd(stopCh); err != nil {
+	if err := e.runPreCmd(stopCh); err != nil {
 		// A canceled pre_cmd was killed, so its error is not worth reporting.
 		if e.buildCanceled(stopCh, "after pre_cmd") {
 			return
@@ -754,9 +748,8 @@ func (e *Engine) buildRun(stopCh <-chan struct{}) {
 
 	e.stopBin()
 
-	if err = e.runBin(); err != nil {
-		e.runnerLog("failed to run, error: %s", err.Error())
-	}
+	// runBin logs a failed start itself.
+	_ = e.runBin()
 }
 
 // buildCanceled reports whether a newer build superseded this one or air is exiting. Either way
