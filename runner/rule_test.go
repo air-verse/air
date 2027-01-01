@@ -213,8 +213,21 @@ delay = 100
 
 	engine, err := NewEngine(dftTOML, nil, false)
 	require.NoError(t, err)
-	go engine.Run()
-	defer engine.Stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		engine.Run()
+	}()
+	// Wait for Run to return, so its last log does not race with later tests
+	// that swap the global color state.
+	defer func() {
+		engine.Stop()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("engine did not stop")
+		}
+	}()
 
 	time.Sleep(time.Second)
 

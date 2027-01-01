@@ -351,6 +351,10 @@ func assertEvents(t *testing.T, w FileWatcher, evs ...fsnotify.Event) {
 	i := 0
 	check := func() error {
 		for {
+			timeout := watchWaitTime * 2 // no extra events may arrive in this window
+			if i < len(evs) {
+				timeout = 10 * time.Second // events still due can be late on a busy CI runner
+			}
 			select {
 			case got := <-w.Events():
 				if i > len(evs)-1 {
@@ -369,7 +373,7 @@ func assertEvents(t *testing.T, w FileWatcher, evs ...fsnotify.Event) {
 				}
 			case e := <-w.Errors():
 				return fmt.Errorf("got unexpected error waiting for events %w", e)
-			case <-time.After(watchWaitTime * 2): // absorb CI scheduling jitter
+			case <-time.After(timeout):
 				return nil
 			}
 		}
