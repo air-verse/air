@@ -108,9 +108,15 @@ type airResult struct {
 // exit within waitTimeout, e.g. because it started watching unexpectedly.
 func runAir(t *testing.T, dir string, env []string, args ...string) airResult {
 	t.Helper()
+	return runAirBin(t, airBin, dir, env, args...)
+}
+
+// runAirBin does the same as runAir with the air binary at bin.
+func runAirBin(t *testing.T, bin, dir string, env []string, args ...string) airResult {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, airBin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = airEnv(t, env)
 	cmd.WaitDelay = stopTimeout

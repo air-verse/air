@@ -70,6 +70,80 @@ func TestVersionWithStartupBanner(t *testing.T) {
 	}
 }
 
+// Release builds stamp the version with -ldflags.
+func TestVersionStampedByLinker(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), exe("air"))
+	require.NoError(t, buildAir(bin, "-ldflags", "-X main.airVersion=v9.8.7 -X main.goVersion=6.5.4"))
+	res := runAirBin(t, bin, t.TempDir(), nil, "-v")
+	require.Zero(t, res.exitCode)
+	assert.Contains(t, res.stdout, "v9.8.7, built with Go 6.5.4\n")
+	assert.Empty(t, res.stderr)
+}
+
+// runMissingRoot runs air on a root that does not exist, so it exits right
+// after startup. extra is appended to the config file.
+func runMissingRoot(t *testing.T, extra string, args ...string) airResult {
+	t.Helper()
+	dir := t.TempDir()
+	// An absolute tmp_dir keeps air from creating the root along with it.
+	// Creating it up front and setting an entrypoint keep stderr free of
+	// unrelated messages.
+	tmp := filepath.Join(dir, "tmp")
+	require.NoError(t, os.Mkdir(tmp, 0o755))
+	writeFile(t, filepath.Join(dir, ".air.toml"), fmt.Sprintf(
+		"root = %q\ntmp_dir = %q\n[build]\nentrypoint = [\"app\"]\n%s", filepath.Join(dir, "missing"), tmp, extra))
+	// NO_COLOR in the caller's environment would override -color always.
+	res := runAir(t, dir, []string{"NO_COLOR="}, args...)
+	require.Equal(t, 1, res.exitCode)
+	assert.Empty(t, res.stdout)
+	return res
+}
+
+func TestStartupBanner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		config string
+		prefix string
+	}{
+		{"custom", "[misc]\nstartup_banner = \"API watcher\"\n", "API watcher\nfailed to watch"},
+		{"trailing newline", "[misc]\nstartup_banner = \"API watcher\\n\"\n", "API watcher\nfailed to watch"},
+		{"disabled", "[misc]\nstartup_banner = \"\"\n", "failed to watch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runMissingRoot(t, tc.config)
+			assert.True(t, strings.HasPrefix(res.stderr, tc.prefix), "unexpected startup output %q", res.stderr)
+		})
+	}
+}
+
+// Silent mode hides the banner, even a custom one, along with air's logs.
+func TestSilentHidesStartupBanner(t *testing.T) {
+	t.Parallel()
+	res := runMissingRoot(t, "[log]\nsilent = true\n[misc]\nstartup_banner = \"API watcher\"\n")
+	assert.Empty(t, res.stderr)
+}
+
+// The output is not a terminal here, so only "always" may add escape codes.
+func TestColorMode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode    string
+		colored bool
+	}{
+		{"always", true},
+		{"never", false},
+		{"auto", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			res := runMissingRoot(t, "", "-color", tc.mode)
+			assert.Contains(t, res.stderr, "failed to watch")
+			assert.Equal(t, tc.colored, strings.Contains(res.stderr, "\x1b["), "stderr %q", res.stderr)
+		})
+	}
+}
+
 func TestHelpListsCommandsAndFlags(t *testing.T) {
 	t.Parallel()
 	res := runAir(t, t.TempDir(), nil, "-h")
