@@ -1,4 +1,5 @@
 bin
+dist
 vendor
 tmp
 air
