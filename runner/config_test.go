@@ -772,6 +772,16 @@ func TestInitConfigWithoutConfigDoesNotWarnDeprecatedBin(t *testing.T) {
 	}
 }
 
+func TestInitConfigWithImplicitBinDoesNotWarn(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), ".air.toml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("[build]\ndelay = 500\n"), 0o644))
+
+	warnings := captureWarnings(t)
+	_, err := InitConfig(cfgPath, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, warnings(), "build.bin is deprecated")
+}
+
 func TestWarnDeprecatedBin(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, ".air.toml")
