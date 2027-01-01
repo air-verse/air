@@ -3,8 +3,10 @@
 package runner
 
 import (
+	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -140,11 +142,22 @@ func TestRerunFDLimit(t *testing.T) {
 	assert.Equal(t, 1, starts())
 }
 
+// The limit would also hit the test log that go test writes, so this runs in a child process.
 func TestWriteDefaultConfigFileSizeLimit(t *testing.T) {
-	t.Chdir(t.TempDir())
-	withRlimit(t, syscall.RLIMIT_FSIZE, 0, func() {
-		_, err := writeDefaultConfig()
-		require.ErrorIs(t, err, syscall.EFBIG)
-		require.ErrorContains(t, err, "failed to write to "+dftTOML)
-	})
+	if os.Getenv("AIR_TEST_FSIZE") == "1" {
+		t.Chdir(t.TempDir())
+		withRlimit(t, syscall.RLIMIT_FSIZE, 0, func() {
+			_, err := writeDefaultConfig()
+			require.ErrorIs(t, err, syscall.EFBIG)
+			require.ErrorContains(t, err, "failed to write to "+dftTOML)
+		})
+		return
+	}
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$",
+		// Keep the child's coverage in the parent's profile.
+		"-test.gocoverdir="+flag.Lookup("test.gocoverdir").Value.String())
+	cmd.Env = append(os.Environ(), "AIR_TEST_FSIZE=1")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
 }
