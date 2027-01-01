@@ -245,7 +245,7 @@ func (e *Engine) walkWatchTree(root string, onFile func(string), registered *syn
 	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
 		// NOTE: path is absolute
 		if target := e.symlinkDirTarget(path, info); target != "" {
-			if _, ok := visited[target]; ok || isHiddenDirectory(path) || e.isExcludeDir(path) {
+			if _, ok := visited[target]; ok || e.skipFollowedLink(path) {
 				return nil
 			}
 			return e.walkWatchTree(target, onFile, registered, visited)
@@ -304,7 +304,7 @@ func (e *Engine) walkWatchTree(root string, onFile func(string), registered *syn
 }
 
 // cacheFileChecksums calculates and stores checksums for each non-excluded file it finds from root.
-func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
+func (e *Engine) cacheFileChecksums(root string) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			if info == nil {
@@ -346,6 +346,17 @@ func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 
 		return nil
 	})
+}
+
+func (e *Engine) skipFollowedLink(path string) bool {
+	if e.isTmpDir(path) || e.isTestDataDir(path) || isHiddenDirectory(path) {
+		return true
+	}
+	if e.isExcludeDir(path) && !e.isRuleDir(path) {
+		return true
+	}
+	_, walkDir := e.checkIncludeDir(path)
+	return !walkDir && !e.inRuleDir(path)
 }
 
 func (e *Engine) symlinkDirTarget(path string, info os.FileInfo) string {
@@ -404,7 +415,7 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 		}()
 
 		if e.config.Build.ExcludeUnchanged {
-			err := e.cacheFileChecksums(path, registered)
+			err := e.cacheFileChecksums(path)
 			if err != nil {
 				e.watcherLog("error building checksum cache: %v", err)
 			}

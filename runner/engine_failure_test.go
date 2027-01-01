@@ -654,12 +654,9 @@ func TestEngineChecksumScanSkipsSymlinkedFile(t *testing.T) {
 	}
 	regular := filepath.Join(e.config.Root, "main.go")
 	writeFile(t, regular, "package main\n")
-	registered := &sync.Map{}
 
-	require.NoError(t, e.cacheFileChecksums(e.config.Root, registered))
+	require.NoError(t, e.cacheFileChecksums(e.config.Root))
 
-	_, watched := registered.Load(target)
-	assert.False(t, watched, "only symlinked directories are followed")
 	assert.NotContains(t, e.fileChecksums.m, link)
 	assert.Contains(t, e.fileChecksums.m, regular)
 }

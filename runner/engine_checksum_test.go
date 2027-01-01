@@ -3,7 +3,6 @@ package runner
 import (
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,7 +41,7 @@ func TestEngineCacheFileChecksums(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -80,7 +79,7 @@ func TestEngineCacheFileChecksumsHiddenRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -120,7 +119,7 @@ func TestEngineCacheFileChecksumsPastExcludedSymlinks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -157,7 +156,7 @@ func TestEngineCacheFileChecksumsPastBrokenSymlinks(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = engine.watcher.Close() })
 
-			require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+			require.NoError(t, engine.cacheFileChecksums(cfg.Root))
 			assert.False(t, engine.isModified(filepath.Join(cfg.Root, "main.go")), "file after a broken symlink should be cached")
 		})
 	}
@@ -174,7 +173,7 @@ func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist"), &sync.Map{}))
+	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist")))
 }
 
 func TestEnginePrimeChecksumIgnoresUnreadableFile(t *testing.T) {

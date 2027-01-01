@@ -694,3 +694,67 @@ func TestWatchTreeFollowSymlinkLoopToUnresolvedRoot(t *testing.T) {
 
 	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
 }
+
+func newFollowSymlinkTestEngine(t *testing.T, root string, configure func(*cfgBuild)) (*Engine, *recordingTestWatcher) {
+	t.Helper()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.FollowSymlink = true
+	configure(&cfg.Build)
+	cfg.Build.normalizeIncludeDirs(root)
+	w := &recordingTestWatcher{}
+	e := &Engine{
+		config:        &cfg,
+		logger:        newLogger(&cfg),
+		watcher:       w,
+		watcherStopCh: make(chan bool),
+	}
+	t.Cleanup(func() { close(e.watcherStopCh) })
+	return e, w
+}
+
+func TestWatchTreeFollowSymlinkBrokenLink(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "pkg"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "pkg", "dead")))
+
+	e, w := newFollowSymlinkTestEngine(t, root, func(*cfgBuild) {})
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
+}
+
+func TestWatchTreeFollowSymlinkHonoursIncludeDir(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "pkg"), 0o755))
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	inside, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "other")))
+	require.NoError(t, os.Symlink(inside, filepath.Join(root, "pkg", "linked")))
+
+	e, w := newFollowSymlinkTestEngine(t, root, func(b *cfgBuild) { b.IncludeDir = []string{"pkg"} })
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	require.ElementsMatch(t, []string{filepath.Join(root, "pkg"), inside}, w.added)
+}
+
+func TestWatchTreeFollowSymlinkHonoursExcludeDir(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "pkg"), 0o755))
+	skipped, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(skipped, filepath.Join(root, "pkg", "skipped")))
+	require.NoError(t, os.Symlink(tmp, filepath.Join(root, "tmp")))
+
+	e, w := newFollowSymlinkTestEngine(t, root, func(b *cfgBuild) { b.ExcludeDir = []string{"pkg/skipped"} })
+
+	require.NoError(t, e.watchTree(root, nil))
+
+	require.ElementsMatch(t, []string{root, filepath.Join(root, "pkg")}, w.added)
+}
