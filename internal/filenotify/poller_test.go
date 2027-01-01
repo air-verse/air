@@ -230,6 +230,13 @@ func TestPollerClose(t *testing.T) {
 	require.Error(t, w.Add(f2.Name()))
 }
 
+type fileInfoWithMode struct {
+	os.FileInfo
+	mode os.FileMode
+}
+
+func (fi fileInfoWithMode) Mode() os.FileMode { return fi.mode }
+
 func TestCheckChange(t *testing.T) {
 	dir := prepareTestDirWithSomeFiles(t, "check-change")
 
@@ -258,6 +265,12 @@ func TestCheckChange(t *testing.T) {
 	require.Equal(t, fsnotify.Chmod, checkChange(f1, f1_2))
 	require.Equal(t, fsnotify.Write, checkChange(f2, f2_2))
 	require.Equal(t, fsnotify.Write, checkChange(f0, f0_2), "a write must not be hidden by a mode change")
+
+	// The file type is part of the mode. Same file, but now a named pipe.
+	pipe := fileInfoWithMode{f2_2, os.ModeNamedPipe | 0o600}
+	require.Equal(t, fsnotify.Chmod, checkChange(f2, pipe), "a changed file type must not be a write")
+	require.Equal(t, fsnotify.Chmod, checkChange(pipe, f2), "a changed file type must not be a write")
+
 	require.Equal(t, fsnotify.Op(0), checkChange(nil, nil))
 	require.Equal(t, fsnotify.Op(0), checkChange(d1, f1))
 	require.Equal(t, fsnotify.Op(0), checkChange(f1, d1))
