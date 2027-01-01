@@ -760,19 +760,28 @@ func resolveSymlinks(path string) string {
 	return resolved
 }
 
+// openParent opens the directory that holds path, and returns it with the last
+// element of path. It fails for a filesystem root, which has no parent.
+func openParent(path string) (*os.Root, string, error) {
+	dir, name := filepath.Split(strings.TrimRight(path, "/"+string(filepath.Separator)))
+	if name == "" {
+		return nil, "", fmt.Errorf("%s is a filesystem root", path)
+	}
+	root, err := os.OpenRoot(dir)
+	return root, name, err
+}
+
 // containsDir reports whether dir is target or one of its parents. It compares
 // file identity, as the same directory can be spelled differently through
 // symlinks or on case-insensitive filesystems. The parents of target as written
 // are checked too, as target may have been replaced by a symlink.
-func containsDir(dir, target string) bool {
-	dirInfo, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
+func containsDir(dir os.FileInfo, target string) bool {
 	for _, p := range []string{filepath.Clean(target), resolveSymlinks(target)} {
 		for {
-			if info, err := os.Stat(p); err == nil && os.SameFile(dirInfo, info) {
-				return true
+			for _, stat := range []func(string) (os.FileInfo, error){os.Stat, os.Lstat} {
+				if info, err := stat(p); err == nil && os.SameFile(dir, info) {
+					return true
+				}
 			}
 			parent := filepath.Dir(p)
 			if parent == p {
