@@ -144,6 +144,24 @@ func TestColorMode(t *testing.T) {
 	}
 }
 
+func TestColorFlagOverridesConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		config, mode string
+		colored      bool
+	}{
+		{"never", "always", true},
+		{"always", "never", false},
+		{"always", "auto", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			res := runMissingRoot(t, fmt.Sprintf("[color]\nmode = %q\n", tc.config), "-color", tc.mode)
+			assert.Contains(t, res.stderr, "failed to watch")
+			assert.Equal(t, tc.colored, strings.Contains(res.stderr, "\x1b["))
+		})
+	}
+}
+
 func TestHelpListsCommandsAndFlags(t *testing.T) {
 	t.Parallel()
 	res := runAir(t, t.TempDir(), nil, "-h")

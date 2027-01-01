@@ -12,7 +12,6 @@ import (
 	"syscall"
 
 	"github.com/air-verse/air/runner"
-	"github.com/fatih/color"
 )
 
 var (
@@ -42,9 +41,12 @@ func parseFlag(args []string) {
 	flag.StringVar(&cfgPath, "c", "", "config path")
 	flag.BoolVar(&debugMode, "d", false, "debug mode")
 	flag.BoolVar(&showVersion, "v", false, "show version")
-	flag.StringVar(&colorMode, "color", "auto", "colored output: auto, always, never")
 	cmd := flag.CommandLine
 	cmdArgs = runner.ParseConfigFlag(cmd)
+	cmd.Func("color", "colored output: auto (default), always, never", func(mode string) error {
+		colorMode = mode
+		return cmd.Set("color.mode", mode)
+	})
 	// CommandLine exits on a parse error, so Parse never returns one.
 	_ = flag.CommandLine.Parse(args)
 }
@@ -124,12 +126,7 @@ func printVersionOutput(cfg *runner.Config) {
 
 func main() {
 	switch colorMode {
-	case "always":
-		color.NoColor = false
-	case "never":
-		color.NoColor = true
-	case "auto", "":
-		// do nothing
+	case "always", "never", "auto", "":
 	default:
 		log.Fatalf("unsupported color mode: %s. Expected always, auto, or never", colorMode)
 	}
