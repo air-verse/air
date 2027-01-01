@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -346,6 +347,216 @@ func TestEngineWatchNewDirErrors(t *testing.T) {
 		assert.Contains(t, logs.String(), os.ErrPermission.Error())
 		assert.Empty(t, e.eventCh, "ignored and unwatched directories must not trigger builds")
 	})
+}
+
+func TestCleanOnExitKeepsProject(t *testing.T) {
+	tests := []struct {
+		name    string
+		tmpDir  func(t *testing.T, parent, root, cwd string) string
+		removed bool
+	}{
+		{name: "project root", tmpDir: func(_ *testing.T, _, _, _ string) string { return "." }},
+		{name: "parent", tmpDir: func(_ *testing.T, _, _, _ string) string { return ".." }},
+		{name: "absolute project root", tmpDir: func(_ *testing.T, _, root, _ string) string { return root }},
+		{name: "working directory", tmpDir: func(_ *testing.T, _, _, cwd string) string { return cwd }},
+		{name: "symlinked parent", tmpDir: func(t *testing.T, parent, _, cwd string) string {
+			link := filepath.Join(cwd, "link")
+			if err := os.Symlink(parent, link); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			return filepath.Join(link, "project")
+		}},
+		{name: "subdirectory", tmpDir: func(_ *testing.T, _, _, _ string) string { return "tmp" }, removed: true},
+		{name: "outside project", tmpDir: func(_ *testing.T, parent, _, _ string) string { return filepath.Join(parent, "build") }, removed: true},
+		{name: "symlink to another directory", tmpDir: func(t *testing.T, _, root, cwd string) string {
+			if err := os.Symlink(cwd, filepath.Join(root, "link")); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			return "link"
+		}, removed: true},
+		{name: "trailing separator", tmpDir: func(_ *testing.T, parent, _, _ string) string {
+			return filepath.Join(parent, "build") + string(filepath.Separator)
+		}, removed: true},
+		{name: "missing parent", tmpDir: func(_ *testing.T, _, _, _ string) string { return filepath.Join("missing", "tmp") }, removed: true},
+		{name: "missing", tmpDir: func(_ *testing.T, _, _, _ string) string { return "missing" }, removed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			parent := filepath.Join(t.TempDir(), "parent")
+			root := filepath.Join(parent, "project")
+			cwd := t.TempDir()
+			source := filepath.Join(root, "main.go")
+			cwdFile := filepath.Join(cwd, "keep")
+			for _, f := range []string{source, cwdFile, filepath.Join(root, "tmp", "main"), filepath.Join(parent, "build", "main")} {
+				writeFile(t, f, "data")
+			}
+			t.Chdir(cwd)
+			e.config.Root = root
+			e.config.TmpDir = tt.tmpDir(t, parent, root, cwd)
+			e.config.Misc.CleanOnExit = true
+			logs := captureEngineLog(e, "main")
+
+			e.cleanup()
+
+			assert.FileExists(t, source)
+			assert.FileExists(t, cwdFile)
+			if tt.removed {
+				_, err := os.Lstat(e.config.tmpPath())
+				require.ErrorIs(t, err, os.ErrNotExist)
+				assert.NotContains(t, logs.String(), "not deleting")
+				assert.NotContains(t, logs.String(), "failed to delete")
+			} else {
+				assert.DirExists(t, e.config.tmpPath())
+				assert.Contains(t, logs.String(), "not deleting")
+			}
+		})
+	}
+}
+
+func TestCleanOnExitWithReplacedRoot(t *testing.T) {
+	for _, tmpDir := range []string{".", ".."} {
+		t.Run(tmpDir, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			t.Chdir(t.TempDir())
+			team := filepath.Join(t.TempDir(), "team")
+			root := filepath.Join(team, "app")
+			moved := filepath.Join(team, "app.old")
+			writeFile(t, filepath.Join(root, "main.go"), "data")
+			e.config.Root = root
+			e.config.TmpDir = tmpDir
+			e.config.Misc.CleanOnExit = true
+			logs := captureEngineLog(e, "main")
+
+			// The project is swapped for a symlink to another directory while air runs.
+			require.NoError(t, os.Rename(root, moved))
+			if err := os.Symlink(t.TempDir(), root); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			e.cleanup()
+
+			assert.FileExists(t, filepath.Join(moved, "main.go"))
+			_, err := os.Lstat(root)
+			require.NoError(t, err, "the symlink should be kept")
+			assert.Contains(t, logs.String(), "not deleting")
+		})
+	}
+}
+
+func TestCleanOnExitIgnoresSymlinkSwap(t *testing.T) {
+	// name exists under both directories the symlink points to in turn.
+	for _, name := range []string{"app", "team"} {
+		t.Run(name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			t.Chdir(t.TempDir())
+			sandbox, scratch := t.TempDir(), t.TempDir()
+			root := filepath.Join(sandbox, "team", "app")
+			source := filepath.Join(root, "main.go")
+			sibling := filepath.Join(sandbox, "team", "sibling", "main.go")
+			writeFile(t, source, "data")
+			writeFile(t, sibling, "data")
+			writeFile(t, filepath.Join(scratch, name, "main"), "data")
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(scratch, link); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			e.config.Root = root
+			e.config.TmpDir = filepath.Join(link, name)
+			e.config.Misc.CleanOnExit = true
+			swapped := false
+			// "deleting" is logged after the check and before the deletion.
+			e.logger.loggers["main"] = func(format string, _ ...any) {
+				if strings.HasPrefix(format, "deleting") {
+					swapped = true
+					assert.NoError(t, os.Remove(link))
+					target := filepath.Join(sandbox, "team")
+					if name == "team" {
+						target = sandbox
+					}
+					assert.NoError(t, os.Symlink(target, link))
+				}
+			}
+
+			e.cleanup()
+
+			assert.True(t, swapped)
+			assert.FileExists(t, source)
+			assert.FileExists(t, sibling)
+			assert.NoDirExists(t, filepath.Join(scratch, name))
+		})
+	}
+}
+
+func TestCleanOnExitKeepsTmpDirWhenCheckFails(t *testing.T) {
+	tests := []struct {
+		name string
+		// lose moves the project into tmpDir, out of air's sight.
+		lose func(t *testing.T, e *Engine, project, tmpDir string)
+	}{
+		{name: "missing root", lose: func(t *testing.T, e *Engine, project, tmpDir string) {
+			e.config.Root = project
+			require.NoError(t, os.Rename(project, filepath.Join(tmpDir, "project")))
+		}},
+		{name: "missing working directory", lose: func(t *testing.T, _ *Engine, project, tmpDir string) {
+			if runtime.GOOS == PlatformWindows {
+				t.Skip("the working directory cannot be removed on Windows")
+			}
+			require.NoError(t, os.Rename(project, filepath.Join(tmpDir, "project")))
+			gone := filepath.Join(t.TempDir(), "gone")
+			require.NoError(t, os.Mkdir(gone, 0o755))
+			t.Chdir(gone)
+			require.NoError(t, os.Remove(gone))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			t.Chdir(t.TempDir())
+			project := filepath.Join(t.TempDir(), "project")
+			writeFile(t, filepath.Join(project, "main.go"), "data")
+			e.config.TmpDir = t.TempDir()
+			e.config.Misc.CleanOnExit = true
+			logs := captureEngineLog(e, "main")
+
+			tt.lose(t, e, project, e.config.TmpDir)
+			e.cleanup()
+
+			assert.FileExists(t, filepath.Join(e.config.TmpDir, "project", "main.go"))
+			assert.Contains(t, logs.String(), "not deleting")
+		})
+	}
+}
+
+func TestCleanOnExitWithRelativeRoot(t *testing.T) {
+	e := newFailureTestEngine(t)
+	t.Chdir(t.TempDir())
+	writeFile(t, "main.go", "data")
+	writeFile(t, filepath.Join("tmp", "main"), "data")
+	e.config.Root = "."
+	e.config.Misc.CleanOnExit = true
+
+	e.cleanup()
+
+	assert.NoDirExists(t, "tmp")
+	assert.FileExists(t, "main.go")
+}
+
+func TestCleanOnExitLogsDeleteError(t *testing.T) {
+	e := newFailureTestEngine(t)
+	// os.RemoveAll rejects paths ending in a dot on every platform.
+	e.config.TmpDir = t.TempDir() + string(filepath.Separator) + "."
+	e.config.Misc.CleanOnExit = true
+	logs := captureEngineLog(e, "main")
+
+	e.cleanup()
+
+	assert.Contains(t, logs.String(), "failed to delete tmp dir")
+}
+
+func TestOpenParentRejectsFilesystemRoot(t *testing.T) {
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	_, _, err := openParent(root)
+	require.ErrorContains(t, err, "is a filesystem root")
 }
 
 func TestEngineCleanupAfterErrors(t *testing.T) {

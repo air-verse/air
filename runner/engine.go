@@ -1167,13 +1167,41 @@ func (e *Engine) cleanup() {
 	e.mainDebug("waiting for clean ...")
 
 	if e.config.Misc.CleanOnExit {
-		e.mainLog("deleting %s", e.config.tmpPath())
-		if err = os.RemoveAll(e.config.tmpPath()); err != nil {
+		if err = e.deleteTmpDir(); err != nil && !errors.Is(err, os.ErrNotExist) {
 			e.mainLog("failed to delete tmp dir, err: %+v", err)
 		}
 	}
 
 	e.running.Store(false)
+}
+
+// deleteTmpDir deletes tmp_dir unless it is or may contain the project. The check
+// and the deletion share a handle on the parent directory, so swapping a symlink
+// in the path in between cannot redirect the deletion.
+func (e *Engine) deleteTmpDir() error {
+	tmp := e.config.tmpPath()
+	parent, name, err := openParent(tmp)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+
+	// A symlink is not followed, as RemoveAll only removes the link itself.
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return err
+	}
+	holds, err := e.config.holdsProject(info)
+	if err != nil {
+		e.mainLog("not deleting %s: cannot check if it contains the project or working directory: %v", tmp, err)
+		return nil
+	}
+	if holds {
+		e.mainLog("not deleting %s: it contains the project or working directory", tmp)
+		return nil
+	}
+	e.mainLog("deleting %s", tmp)
+	return parent.RemoveAll(name)
 }
 
 // Stop the air

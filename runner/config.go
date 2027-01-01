@@ -924,6 +924,19 @@ func (c *Config) tmpPath() string {
 	return joinPath(c.Root, c.TmpDir)
 }
 
+// holdsProject reports whether dir is or contains the project root or the
+// working directory.
+func (c *Config) holdsProject(dir os.FileInfo) (bool, error) {
+	if holds, err := containsDir(dir, c.Root); holds || err != nil {
+		return holds, err
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return false, err
+	}
+	return containsDir(dir, wd)
+}
+
 func (c *Config) testDataPath() string {
 	return joinPath(c.Root, c.TestDataDir)
 }

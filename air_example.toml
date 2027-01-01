@@ -112,7 +112,7 @@ build = "yellow"
 runner = "green"
 
 [misc]
-# Delete tmp directory on exit
+# Delete tmp directory on exit. Skipped if it contains the project or working directory.
 clean_on_exit = true
 # Startup banner text. Set to "" to hide the banner.
 # startup_banner = ""

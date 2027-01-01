@@ -275,6 +275,8 @@ entrypoint = [
 
 构建取消后，可能会留下不完整的可执行文件，导致下次构建误用该文件。只有当入口文件与简单的 `go build -o` 命令指定的输出文件一致时，Air 才会删除直接位于 `tmp_dir` 下且在构建期间新建或修改的 `.exe` 文件。对于串联命令（如 `go build -o ./tmp/main.exe .; echo done`）以及通过 `PATH` 找到或通过 `build.full_bin` 配置的入口文件，Air 会跳过此清理步骤。
 
+启用 `misc.clean_on_exit` 后，Air 会在退出时删除 `tmp_dir`。如果 `tmp_dir` 是文件系统根目录，或者是项目根目录、工作目录本身或其上级目录，则不会删除。
+
 ### 环境变量文件
 
 配置 `env_files` 后，Air 会在构建和运行之前自动从 `.env` 文件中加载环境变量。
