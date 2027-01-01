@@ -312,6 +312,66 @@ func TestEngineWatchNewDirErrors(t *testing.T) {
 	})
 }
 
+func TestCleanOnExitKeepsProject(t *testing.T) {
+	tests := []struct {
+		name    string
+		tmpDir  func(t *testing.T, parent, root, cwd string) string
+		removed bool
+	}{
+		{name: "project root", tmpDir: func(_ *testing.T, _, _, _ string) string { return "." }},
+		{name: "parent", tmpDir: func(_ *testing.T, _, _, _ string) string { return ".." }},
+		{name: "absolute project root", tmpDir: func(_ *testing.T, _, root, _ string) string { return root }},
+		{name: "working directory", tmpDir: func(_ *testing.T, _, _, cwd string) string { return cwd }},
+		{name: "symlinked parent", tmpDir: func(t *testing.T, parent, _, cwd string) string {
+			link := filepath.Join(cwd, "link")
+			if err := os.Symlink(parent, link); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			return filepath.Join(link, "project")
+		}},
+		{name: "subdirectory", tmpDir: func(_ *testing.T, _, _, _ string) string { return "tmp" }, removed: true},
+		{name: "outside project", tmpDir: func(_ *testing.T, parent, _, _ string) string { return filepath.Join(parent, "build") }, removed: true},
+		{name: "missing", tmpDir: func(_ *testing.T, _, _, _ string) string { return "missing" }, removed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			parent := filepath.Join(t.TempDir(), "parent")
+			root := filepath.Join(parent, "project")
+			cwd := t.TempDir()
+			source := filepath.Join(root, "main.go")
+			cwdFile := filepath.Join(cwd, "keep")
+			for _, f := range []string{source, cwdFile, filepath.Join(root, "tmp", "main"), filepath.Join(parent, "build", "main")} {
+				writeFile(t, f, "data")
+			}
+			t.Chdir(cwd)
+			e.config.Root = root
+			e.config.TmpDir = tt.tmpDir(t, parent, root, cwd)
+			e.config.Misc.CleanOnExit = true
+			logs := captureEngineLog(e, "main")
+
+			e.cleanup()
+
+			assert.FileExists(t, source)
+			assert.FileExists(t, cwdFile)
+			if tt.removed {
+				assert.NoDirExists(t, e.config.tmpPath())
+				assert.NotContains(t, logs.String(), "not deleting")
+			} else {
+				assert.DirExists(t, e.config.tmpPath())
+				assert.Contains(t, logs.String(), "not deleting")
+			}
+		})
+	}
+}
+
+func TestFilesystemRootIsUnsafeToDelete(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	root := filepath.VolumeName(cfg.Root) + string(filepath.Separator)
+	assert.True(t, cfg.isUnsafeToDelete(root))
+}
+
 func TestEngineCleanupAfterErrors(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Root = t.TempDir()

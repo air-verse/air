@@ -1174,9 +1174,14 @@ func (e *Engine) cleanup() {
 	e.mainDebug("waiting for clean ...")
 
 	if e.config.Misc.CleanOnExit {
-		e.mainLog("deleting %s", e.config.tmpPath())
-		if err = os.RemoveAll(e.config.tmpPath()); err != nil {
-			e.mainLog("failed to delete tmp dir, err: %+v", err)
+		tmp := e.config.tmpPath()
+		if e.config.isUnsafeToDelete(tmp) {
+			e.mainLog("not deleting %s: it contains the project or working directory", tmp)
+		} else {
+			e.mainLog("deleting %s", tmp)
+			if err = os.RemoveAll(tmp); err != nil {
+				e.mainLog("failed to delete tmp dir, err: %+v", err)
+			}
 		}
 	}
 

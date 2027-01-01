@@ -759,3 +759,21 @@ func resolveSymlinks(path string) string {
 	}
 	return resolved
 }
+
+// containsDir reports whether dir is target or one of its parents. It compares
+// file identity, as the same directory can be spelled differently through
+// symlinks or on case-insensitive filesystems.
+func containsDir(dir, target string) bool {
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for p := resolveSymlinks(target); ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && os.SameFile(dirInfo, info) {
+			return true
+		}
+		if p == filepath.Dir(p) {
+			return false
+		}
+	}
+}

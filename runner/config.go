@@ -924,6 +924,19 @@ func (c *Config) tmpPath() string {
 	return joinPath(c.Root, c.TmpDir)
 }
 
+// isUnsafeToDelete reports whether path is a filesystem root, or is or contains
+// the project root or the working directory.
+func (c *Config) isUnsafeToDelete(path string) bool {
+	if resolved := resolveSymlinks(path); resolved == filepath.Dir(resolved) {
+		return true
+	}
+	if containsDir(path, c.Root) {
+		return true
+	}
+	wd, err := os.Getwd()
+	return err == nil && containsDir(path, wd)
+}
+
 func (c *Config) testDataPath() string {
 	return joinPath(c.Root, c.TestDataDir)
 }
