@@ -343,8 +343,9 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 		config.Transformers = sliceTransformer{}
 		config.Overwrite = true
 	})
-	// mergo skips zero values, which would drop an explicit keep_scroll = false.
+	// mergo skips zero values, which would drop an explicit keep_scroll = false or rerun_delay = 0.
 	ret.Screen = cfg.Screen
+	ret.Build.RerunDelay = cfg.Build.RerunDelay
 
 	override := platformBuildOverrides(&ret.Build, runtime.GOOS)
 	applyBuildOverrides(&ret.Build, override)
@@ -597,8 +598,9 @@ func readConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	// Start from the screen defaults so omitted keys keep them.
-	cfg := &Config{Screen: defaultConfigBase().Screen}
+	// Start from the screen and rerun_delay defaults so omitted keys keep them.
+	base := defaultConfigBase()
+	cfg := &Config{Screen: base.Screen, Build: cfgBuild{RerunDelay: base.Build.RerunDelay}}
 	if err = toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
