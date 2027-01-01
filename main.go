@@ -22,12 +22,13 @@ var (
 )
 
 func helpMessage() {
-	fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n\n", os.Args[0])
-	fmt.Printf("If no command is provided %s will start the runner with the provided flags\n\n", os.Args[0])
-	fmt.Println("Commands:")
-	fmt.Print("  init	creates a .air.toml file with default settings to the current directory\n\n")
+	out := flag.CommandLine.Output()
+	fmt.Fprintf(out, "Usage of %s:\n\n", os.Args[0])
+	fmt.Fprintf(out, "If no command is provided %s will start the runner with the provided flags\n\n", os.Args[0])
+	fmt.Fprintln(out, "Commands:")
+	fmt.Fprint(out, "  init	creates a .air.toml file with default settings to the current directory\n\n")
 
-	fmt.Println("Flags:")
+	fmt.Fprintln(out, "Flags:")
 	flag.PrintDefaults()
 }
 

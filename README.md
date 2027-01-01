@@ -208,6 +208,8 @@ air -h
 air --help
 ```
 
+Air writes all help text to standard error. Use `air -h 2>&1 | less` to page through it.
+
 If you want to configure the build command and run command, you can use the following command without a config file:
 
 ```shell
