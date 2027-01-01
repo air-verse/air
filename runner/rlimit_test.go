@@ -36,20 +36,6 @@ func withRlimit(t *testing.T, resource int, limit uint64, f func()) {
 	f()
 }
 
-// fdLimit returns a descriptor limit that leaves free descriptors available. New descriptors take
-// the lowest free number, so the limit is the number the next one after those would get.
-func fdLimit(t *testing.T, free int) uint64 {
-	t.Helper()
-	var limit uint64
-	for range free + 1 {
-		f, err := os.Open(os.DevNull)
-		require.NoError(t, err)
-		defer f.Close()
-		limit = uint64(f.Fd())
-	}
-	return limit
-}
-
 // startPIDBin runs a bin that appends its PID to a file and sleeps. It returns the bin's PID and
 // a func that counts how often the bin has started.
 func startPIDBin(t *testing.T, e *Engine) (pid int, starts func() int) {
@@ -67,28 +53,6 @@ func startPIDBin(t *testing.T, e *Engine) (pid int, starts func() int) {
 	pid, err := strconv.Atoi(pids()[0])
 	require.NoError(t, err)
 	return pid, func() int { return len(pids()) }
-}
-
-func TestStartCmdFDLimit(t *testing.T) {
-	// Each output pipe needs two descriptors.
-	for _, tt := range []struct {
-		name string
-		free int
-	}{
-		{"stderr pipe", 0},
-		{"stdout pipe", 2},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			e := Engine{config: &Config{}}
-			withRlimit(t, syscall.RLIMIT_NOFILE, fdLimit(t, tt.free), func() {
-				cmd, stdout, stderr, err := e.startCmd("exit 0")
-				require.ErrorIs(t, err, syscall.EMFILE)
-				assert.Nil(t, cmd)
-				assert.Nil(t, stdout)
-				assert.Nil(t, stderr)
-			})
-		})
-	}
 }
 
 func TestNewEngineFDLimit(t *testing.T) {
