@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const procDir = "/proc"
+
 // Leave room within stopBinGrace for signaling and waiting for the shell.
 const descendantExitTimeout = 3 * time.Second
 
@@ -82,7 +84,7 @@ func sendSignalToProcessTree(pid int, sig syscall.Signal) error {
 
 // signalProcessTree signals pid and its descendants. It returns the descendants that were signaled.
 func signalProcessTree(pid int, sig syscall.Signal) ([]int, error) {
-	descendants, descendantsErr := collectDescendantPIDs(pid)
+	descendants, descendantsErr := collectDescendantPIDs(procDir, pid)
 	var errs []error
 
 	if descendantsErr != nil && !errors.Is(descendantsErr, os.ErrNotExist) {
@@ -157,8 +159,9 @@ func processExited(pid int) bool {
 	return err != nil || len(threads) <= 1
 }
 
-func collectDescendantPIDs(pid int) ([]int, error) {
-	children, err := readChildPIDs(pid)
+// collectDescendantPIDs returns the PIDs it could find even if it also returns an error.
+func collectDescendantPIDs(procDir string, pid int) ([]int, error) {
+	children, err := readChildPIDs(procDir, pid)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -172,13 +175,9 @@ func collectDescendantPIDs(pid int) ([]int, error) {
 	)
 	for _, child := range children {
 		allChildren = append(allChildren, child)
-		descendants, err := collectDescendantPIDs(child)
+		descendants, err := collectDescendantPIDs(procDir, child)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
 			errs = append(errs, err)
-			continue
 		}
 		allChildren = append(allChildren, descendants...)
 	}
@@ -188,8 +187,8 @@ func collectDescendantPIDs(pid int) ([]int, error) {
 
 // readChildPIDs returns the children of every thread of pid. The kernel lists a child under the
 // thread that forked it, which for a Go program such as dlv can be any thread.
-func readChildPIDs(pid int) ([]int, error) {
-	taskDir := fmt.Sprintf("/proc/%d/task", pid)
+func readChildPIDs(procDir string, pid int) ([]int, error) {
+	taskDir := filepath.Join(procDir, strconv.Itoa(pid), "task")
 	threads, err := os.ReadDir(taskDir)
 	if err != nil {
 		return nil, err

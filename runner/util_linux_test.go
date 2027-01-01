@@ -122,9 +122,30 @@ func Test_readChildPIDs_NonMainThread(t *testing.T) {
 		_ = cmd.Wait()
 	}()
 
-	children, err := readChildPIDs(os.Getpid())
+	children, err := readChildPIDs(procDir, os.Getpid())
 	require.NoError(t, err)
 	require.Contains(t, children, cmd.Process.Pid)
+}
+
+// An unreadable process must not hide the rest of the tree, or those processes would be left running.
+func TestCollectDescendantPIDsPartialFailure(t *testing.T) {
+	proc := t.TempDir()
+	writeChildren := func(pid, tid, children string) {
+		dir := filepath.Join(proc, pid, "task", tid)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "children"), []byte(children), 0o600))
+	}
+	writeChildren("1", "1", "2 invalid ")
+	writeChildren("2", "2", "3 4 ")
+	// A directory in place of the children file makes the read fail, even for root.
+	require.NoError(t, os.MkdirAll(filepath.Join(proc, "3", "task", "3", "children"), 0o755))
+	// Thread 40 exited after it was listed, and so did process 5.
+	writeChildren("4", "4", "5 ")
+	require.NoError(t, os.MkdirAll(filepath.Join(proc, "4", "task", "40"), 0o755))
+
+	pids, err := collectDescendantPIDs(proc, 1)
+	require.ErrorIs(t, err, syscall.EISDIR)
+	require.Equal(t, []int{2, 3, 4, 5}, pids)
 }
 
 func Test_killCmd_WaitsForDescendants(t *testing.T) {
@@ -153,7 +174,7 @@ func Test_killCmd_WaitsForDescendants(t *testing.T) {
 	// Wait for the shell to close its copy so only the descendants can block the bind.
 	shellFD := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "fd", "3")
 	require.NoError(t, waitForCondition(t, 5*time.Second, func() bool {
-		descendants, _ := collectDescendantPIDs(cmd.Process.Pid)
+		descendants, _ := collectDescendantPIDs(procDir, cmd.Process.Pid)
 		_, err := os.Lstat(shellFD)
 		return len(descendants) == 50 && errors.Is(err, os.ErrNotExist)
 	}, "descendants to start and the shell to close its listener"))

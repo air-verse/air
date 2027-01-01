@@ -45,9 +45,8 @@ func parseFlag(args []string) {
 	flag.StringVar(&colorMode, "color", "auto", "colored output: auto, always, never")
 	cmd := flag.CommandLine
 	cmdArgs = runner.ParseConfigFlag(cmd)
-	if err := flag.CommandLine.Parse(args); err != nil {
-		log.Fatal(err)
-	}
+	// CommandLine exits on a parse error, so Parse never returns one.
+	_ = flag.CommandLine.Parse(args)
 }
 
 type versionInfo struct {
@@ -62,16 +61,11 @@ func GetVersionInfo() versionInfo { //revive:disable:unexported-return
 			goVersion:  goVersion,
 		}
 	}
+	v := versionInfo{airVersion: "(unknown)", goVersion: runtime.Version()}
 	if info, ok := debug.ReadBuildInfo(); ok {
-		return versionInfo{
-			airVersion: info.Main.Version,
-			goVersion:  runtime.Version(),
-		}
+		v.airVersion = info.Main.Version
 	}
-	return versionInfo{
-		airVersion: "(unknown)",
-		goVersion:  runtime.Version(),
-	}
+	return v
 }
 
 func defaultSplashText() string {

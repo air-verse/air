@@ -232,20 +232,9 @@ func (r *recording) record(filename string) error {
 	// If fi is a dir, we watch the files inside that directory (not recursively).
 	// This matches the behavior of fsnotity.
 	if fi.IsDir() {
-		f, err := os.Open(filename)
-		if err != nil {
-			if isNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		defer f.Close()
-
-		fis, err := f.Readdir(-1)
-		if err != nil {
-			if isNotExist(err) {
-				return nil
-			}
+		fis, err := readDir(filename)
+		// The dir may have been removed since Stat.
+		if err != nil && !isNotExist(err) {
 			return err
 		}
 
@@ -255,6 +244,15 @@ func (r *recording) record(filename string) error {
 	}
 
 	return nil
+}
+
+func readDir(name string) ([]os.FileInfo, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Readdir(-1)
 }
 
 // itemToWatch may be a file or a dir.
