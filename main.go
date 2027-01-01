@@ -165,11 +165,5 @@ func main() {
 		r.Stop()
 	}()
 
-	defer func() {
-		if e := recover(); e != nil {
-			log.Fatalf("PANIC: %+v", e)
-		}
-	}()
-
 	r.Run()
 }

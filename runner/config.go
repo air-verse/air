@@ -343,14 +343,11 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 		config.Transformers = sliceTransformer{}
 		config.Overwrite = true
 	})
-	if err != nil {
-		return nil, false, err
-	}
 	// mergo skips zero values, which would drop an explicit keep_scroll = false.
 	ret.Screen = cfg.Screen
 
 	applyBuildOverrides(&ret.Build, platformBuildOverrides(&ret.Build, runtime.GOOS))
-	return ret, fromFile, nil
+	return ret, fromFile, err
 }
 
 func writeDefaultConfig() (string, error) {
@@ -371,15 +368,11 @@ func writeDefaultConfig() (string, error) {
 	config := defaultConfigBase()
 	setEntrypointFromBin(&config)
 	addPlatformOverridesForInit(&config, runtime.GOOS)
-	configFile, err := toml.Marshal(config)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal the default configuration: %w", err)
+
+	_, err = file.WriteString(schemaHeader + "\n\n")
+	if err == nil {
+		err = toml.NewEncoder(file).Encode(config)
 	}
-
-	headers := []byte(schemaHeader + "\n\n")
-	content := append(headers, configFile...)
-
-	_, err = file.Write(content)
 	if err != nil {
 		return "", fmt.Errorf("failed to write to %s: %w", dftTOML, err)
 	}
@@ -682,11 +675,8 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 			}
 		}
 
-		entry, err = filepath.Abs(entry)
-		if err != nil {
-			return err
-		}
-		c.Build.Entrypoint[0] = entry
+		// entry is already absolute: c.Root is, and LookPath fails on a relative match.
+		c.Build.Entrypoint[0] = filepath.Clean(entry)
 	}
 
 	adaptToVariousPlatforms(c)
