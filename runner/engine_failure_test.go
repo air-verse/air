@@ -1,11 +1,15 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -257,7 +261,7 @@ func TestEngineWatchStartupErrors(t *testing.T) {
 	require.ErrorIs(t, e.watchConfiguredDirs(), os.ErrNotExist)
 
 	require.NoError(t, os.MkdirAll(cfg.testDataPath(), 0o755))
-	cfg.Build.extraIncludeDirs = []string{filepath.Join(t.TempDir(), "missing"), cfg.Root}
+	cfg.Build.extraIncludeDirs = []string{"", filepath.Join(t.TempDir(), "missing"), cfg.Root}
 	require.NoError(t, e.watchConfiguredDirs())
 	assert.Equal(t, []string{cfg.Root}, w.added)
 }
@@ -617,4 +621,262 @@ func TestMissingRootIsLogged(t *testing.T) {
 			assert.Contains(t, logs.String(), "failed to watch "+e.config.Root)
 		})
 	}
+}
+
+func TestEngineChecksumScanFailureIsLogged(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	cfg.Build.ExcludeUnchanged = true
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{
+			config:        &cfg,
+			logger:        newLogger(&cfg),
+			watcher:       &recordingTestWatcher{},
+			watcherStopCh: make(chan bool),
+		}
+		defer close(e.watcherStopCh)
+		logs := captureEngineLog(e, "watcher")
+		// The directory disappears between being watched and being scanned.
+		require.NoError(t, e.watchPath(filepath.Join(cfg.Root, "gone"), &sync.Map{}))
+		synctest.Wait()
+		assert.Contains(t, logs.String(), "error building checksum cache")
+	})
+}
+
+func TestEngineChecksumScanSkipsSymlinkedFile(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.config.Build.FollowSymlink = true
+	target := filepath.Join(t.TempDir(), "target.go")
+	writeFile(t, target, "package target\n")
+	link := filepath.Join(e.config.Root, "a_link.go")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	regular := filepath.Join(e.config.Root, "main.go")
+	writeFile(t, regular, "package main\n")
+	registered := &sync.Map{}
+
+	require.NoError(t, e.cacheFileChecksums(e.config.Root, registered))
+
+	_, watched := registered.Load(target)
+	assert.False(t, watched, "only symlinked directories are followed")
+	assert.NotContains(t, e.fileChecksums.m, link)
+	assert.Contains(t, e.fileChecksums.m, regular)
+}
+
+func TestEngineQueueFileEventDoesNotBlock(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.config.Build.Rules = []cfgRule{{Name: "templ", IncludeExt: []string{"templ"}}}
+	e.ruleEventChs = []chan string{make(chan string, 1)}
+	rulePath := filepath.Join(e.config.Root, "page.templ")
+	e.queueFileEvent(rulePath, false, false)
+	e.queueFileEvent(rulePath, false, false)
+	assert.Len(t, e.ruleEventChs[0], 1, "a full queue already has a run pending")
+
+	// Nothing reads build events once air is exiting.
+	e.eventCh = make(chan buildEvent)
+	close(e.exitCh)
+	e.queueFileEvent(filepath.Join(e.config.Root, "main.go"), false, false)
+}
+
+func TestEngineRemovedDirUnwatchFailure(t *testing.T) {
+	e := newFailureTestEngine(t)
+	logs := captureEngineLog(e, "watcher")
+	dir := filepath.Join(e.config.Root, "gone")
+
+	e.watchNewDir(fsnotify.Event{Name: dir, Op: fsnotify.Remove})
+
+	assert.Contains(t, logs.String(), "failed to stop watching "+dir)
+}
+
+func TestEngineClearsScreenOnRebuild(t *testing.T) {
+	for keepScroll, want := range map[bool]string{true: "\033[2J", false: "\033c"} {
+		t.Run(fmt.Sprintf("keep_scroll=%t", keepScroll), func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			e.config.Build.Cmd = "exit 0"
+			e.config.Build.Bin = "exit 0"
+			e.config.Build.Delay = 1
+			e.config.Screen.ClearOnRebuild = true
+			e.config.Screen.KeepScroll = keepScroll
+			var changed []string
+			e.logger.loggers["main"] = func(format string, args ...any) {
+				if format == "%s has changed" {
+					changed = append(changed, fmt.Sprint(args...))
+					close(e.exitCh)
+				}
+			}
+			stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+			require.NoError(t, err)
+			defer stdout.Close()
+			original := os.Stdout
+			os.Stdout = stdout
+			defer func() { os.Stdout = original }()
+
+			e.eventCh <- buildEvent{filename: filepath.Join(e.config.Root, "notes.ignored")}
+			e.eventCh <- buildEvent{filename: filepath.Join(e.config.Root, "main.go")}
+			e.start()
+			e.cleanup()
+
+			assert.Equal(t, []string{"main.go"}, changed)
+			output, err := os.ReadFile(stdout.Name())
+			require.NoError(t, err)
+			assert.Equal(t, want, string(output))
+		})
+	}
+}
+
+func TestEngineEnvOpenErrorSkipsFile(t *testing.T) {
+	e := newFailureTestEngine(t)
+	const key = "AIR_TEST_ENGINE_AFTER_OPEN_ERROR"
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+	logs := captureEngineLog(e, "runner")
+	writeFile(t, filepath.Join(e.config.Root, ".env"), key+"=loaded\n")
+	// A NUL is invalid in a path on every platform.
+	e.config.EnvFiles = []string{"bad\x00name", ".env"}
+
+	e.loadEnvFile()
+
+	assert.Contains(t, logs.String(), "failed to open env file")
+	assert.Equal(t, "loaded", os.Getenv(key))
+}
+
+func TestEngineEnvRejectedKeyIsLogged(t *testing.T) {
+	e := newFailureTestEngine(t)
+	logs := captureEngineLog(e, "runner")
+	e.config.EnvFiles = []string{".env"}
+	writeFile(t, filepath.Join(e.config.Root, ".env"), "=value\n")
+	// Only Windows reports an error when unsetting an invalid key.
+	e.loadedEnv = map[string]string{"AIR_TEST\x00": "value"}
+
+	e.loadEnvFile()
+
+	assert.Contains(t, logs.String(), `failed to set env key ""`)
+	assert.Equal(t, runtime.GOOS == PlatformWindows, strings.Contains(logs.String(), "failed to restore env key"))
+}
+
+func TestEngineBuildSupersededAfterFailure(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.config.Build.StopOnError = false
+	e.config.Build.Cmd = "exit 1"
+	e.config.Build.Bin = "exit 0"
+	t.Cleanup(e.stopBin)
+	runnerLogs := captureEngineLog(e, "runner")
+	stopCh := make(chan struct{})
+	// A newer build arrives while this one reports its failure.
+	e.logger.loggers["build"] = func(format string, _ ...any) {
+		if strings.HasPrefix(format, "failed to build") {
+			close(stopCh)
+		}
+	}
+
+	e.buildRun(stopCh)
+
+	assert.NotContains(t, runnerLogs.String(), "running...")
+}
+
+func TestRemovePartialBinFailure(t *testing.T) {
+	if runtime.GOOS == PlatformWindows || os.Geteuid() == 0 {
+		t.Skip("needs directory permissions that block deletion")
+	}
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	dir := filepath.Join(cfg.Root, "tmp")
+	bin := filepath.Join(dir, "main.exe")
+	writeFile(t, bin, "partial")
+	require.NoError(t, os.Chmod(dir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{config: &cfg, logger: newLogger(&cfg)}
+		logs := captureEngineLog(e, "build")
+
+		e.removePartialBin(filepath.Join(dir, "missing.exe"), nil)
+		assert.Empty(t, logs.String())
+
+		start := time.Now()
+		e.removePartialBin(bin, nil)
+		assert.Contains(t, logs.String(), "failed to remove partial")
+		assert.Greater(t, time.Since(start), partialBinRemoveTimeout)
+	})
+}
+
+func TestKillOnStopLogsKillFailure(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.debugMode = true
+	failed := make(chan struct{})
+	e.logger.loggers["main"] = func(format string, _ ...any) {
+		if strings.HasPrefix(format, "failed to kill PID") {
+			close(failed)
+		}
+	}
+	// The command is already gone when the cancellation arrives.
+	cmd := e.newCmd("exit 0")
+	require.NoError(t, cmd.Run())
+	stopCh := make(chan struct{})
+	close(stopCh)
+
+	exited := e.killOnStop(cmd, stopCh)
+	defer exited()
+
+	select {
+	case <-failed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("kill failure was not logged")
+	}
+}
+
+func TestStopBinExitsAfterKillFailure(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("processes are not signaled on Windows")
+	}
+	e := newFailureTestEngine(t)
+	exiter := &testExiter{t: t, expectCode: 1}
+	e.exiter = exiter
+	e.config.Build.Bin = "exec sleep 30"
+	signaled := e.newCmd("kill -9 $$")
+	require.Error(t, signaled.Run())
+
+	require.NoError(t, e.runBinWithKill(func(cmd *exec.Cmd) (int, error) {
+		pid, err := e.killCmd(cmd)
+		assert.NoError(t, err)
+		cmd.ProcessState = signaled.ProcessState
+		return pid, errors.New("descendant survived")
+	}))
+	e.stopBin()
+
+	assert.True(t, exiter.called)
+}
+
+// closeErrorListener accepts no connections and fails to close.
+type closeErrorListener struct {
+	accepting chan struct{}
+	closed    chan struct{}
+}
+
+func (l *closeErrorListener) Accept() (net.Conn, error) {
+	close(l.accepting)
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *closeErrorListener) Close() error {
+	close(l.closed)
+	return os.ErrPermission
+}
+
+func (l *closeErrorListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestEngineCleanupContinuesAfterProxyStopFailure(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.config.Proxy.Enabled = true
+	logs := captureEngineLog(e, "main")
+	listener := &closeErrorListener{accepting: make(chan struct{}), closed: make(chan struct{})}
+	go func() { _ = e.proxy.server.Serve(listener) }()
+	<-listener.accepting
+	e.running.Store(true)
+
+	e.cleanup()
+
+	assert.Contains(t, logs.String(), "failed to stop proxy")
+	assert.False(t, e.running.Load())
 }
