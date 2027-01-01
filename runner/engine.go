@@ -886,19 +886,12 @@ func (e *Engine) killOnStop(cmd *exec.Cmd, stopCh <-chan struct{}) (exited func(
 
 // utility to execute commands, such as cmd & pre_cmd. Closing stopCh kills the command.
 func (e *Engine) runCommand(command string, stopCh <-chan struct{}) error {
-	cmd, stdout, stderr, err := e.startCmd(command)
+	cmd, err := e.startCmd(command)
 	if err != nil {
 		return err
 	}
 	exited := e.killOnStop(cmd, stopCh)
 	defer exited()
-	defer func() {
-		stdout.Close()
-		stderr.Close()
-	}()
-
-	copyOutput(os.Stdout, stdout)
-	copyOutput(os.Stderr, stderr)
 
 	// wait for command to finish
 	return cmd.Wait()
@@ -984,18 +977,13 @@ func (e *Engine) runBin() error {
 func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 	// killFunc returns a chan of chan of int that should be used to shutdown the bin currently being run
 	// The chan int that is passed in will be used to signal completion of the shutdown
-	killFunc := func(cmd *exec.Cmd, stdout io.ReadCloser, stderr io.ReadCloser, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
+	killFunc := func(cmd *exec.Cmd, killCh chan<- struct{}, processExit <-chan struct{}) chan<- chan int {
 		// Buffered: stopBin sends while it holds the lock that the processExit case below needs, so
 		// an unbuffered send would deadlock when the bin exits at that moment.
 		shutdown := make(chan chan int, 1)
 		var closer chan int
 
 		go func() {
-			defer func() {
-				stdout.Close()
-				stderr.Close()
-			}()
-
 			select {
 			case closer = <-shutdown:
 				// The shell can exit while killCmd is still waiting for descendants.
@@ -1045,7 +1033,7 @@ func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 		if len(e.config.Build.Entrypoint) > 0 && len(e.config.Build.FullBin) == 0 {
 			command = entrypointCommand(e.config.runnerBin(), e.runArgs...)
 		}
-		cmd, stdout, stderr, err := e.startCmd(command)
+		cmd, err := e.startCmd(command)
 		if err != nil {
 			e.mainLog("failed to start %s, error: %s", e.config.rel(e.config.binPath()), err.Error())
 			return nil, nil, false
@@ -1055,11 +1043,9 @@ func (e *Engine) runBinWithKill(killCmd func(*exec.Cmd) (int, error)) error {
 		e.mainDebug("running process pid %v", cmd.Process.Pid)
 
 		e.withLock(func() {
-			e.binStopCh = killFunc(cmd, stdout, stderr, killCh, processExit)
+			e.binStopCh = killFunc(cmd, killCh, processExit)
 		})
 
-		go copyOutput(os.Stdout, stdout)
-		go copyOutput(os.Stderr, stderr)
 		return cmd, processExit, true
 	}
 

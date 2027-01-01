@@ -1,15 +1,14 @@
 package runner
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -280,11 +279,16 @@ func (e *Engine) logWithLock(f func()) {
 	e.ll.Unlock()
 }
 
-func copyOutput(dst io.Writer, src io.Reader) {
-	scanner := bufio.NewScanner(src)
-	for scanner.Scan() {
-		_, _ = dst.Write([]byte(scanner.Text() + "\n"))
+// startCmd starts cmd with Air's own stdout and stderr, so the child still sees a terminal and keeps
+// its colors.
+func (e *Engine) startCmd(cmd string) (*exec.Cmd, error) {
+	c := e.newCmd(cmd)
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
+	if err := c.Start(); err != nil {
+		return nil, err
 	}
+	return c, nil
 }
 
 // Expands a path, resolving any tilde prefixes, dereferencing symbolic links,

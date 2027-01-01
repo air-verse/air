@@ -83,13 +83,11 @@ func TestKillCmdWindowsInterruptFallback(t *testing.T) {
 	e := Engine{config: &Config{}}
 	e.config.Log.Silent = true
 	e.config.Build.SendInterrupt = true
-	cmd, stdout, stderr, err := e.startCmd("Start-Sleep -Seconds 30")
+	cmd, err := e.startCmd("Start-Sleep -Seconds 30")
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		_ = stdout.Close()
-		_ = stderr.Close()
 	})
 
 	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
@@ -107,9 +105,7 @@ func TestKillCmdWindowsInterruptFallback(t *testing.T) {
 func TestStartCmdMissingPowerShell(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	e := Engine{config: &Config{}}
-	cmd, stdout, stderr, err := e.startCmd("app.exe")
+	cmd, err := e.startCmd("app.exe")
 	require.ErrorIs(t, err, exec.ErrNotFound)
 	require.Nil(t, cmd)
-	require.Nil(t, stdout)
-	require.Nil(t, stderr)
 }
