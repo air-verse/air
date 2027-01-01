@@ -369,6 +369,27 @@ func TestProxy_reloadHandler(t *testing.T) {
 	}
 }
 
+func TestProxy_proxyHandler_AllowOrigin(t *testing.T) {
+	const appOrigin = "http://localhost:3000"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/credentials" {
+			w.Header().Set("Access-Control-Allow-Origin", appOrigin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+	}))
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+
+	for path, want := range map[string][]string{
+		"/credentials": {appOrigin},
+		"/plain":       {"*"},
+	} {
+		rec := httptest.NewRecorder()
+		proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, want, rec.Header().Values("Access-Control-Allow-Origin"), path)
+	}
+}
+
 func TestProxy_proxyHandler_GzipHTML(t *testing.T) {
 	body := "<body><h1>gzip</h1></body>"
 
