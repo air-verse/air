@@ -41,7 +41,7 @@ jobs:
         run: echo ${{ env.GOVERSION }} ${{ env.VERSION }}
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v5.1.0
+        uses: goreleaser/goreleaser-action@v7.3.0
         with:
           distribution: goreleaser
           version: latest

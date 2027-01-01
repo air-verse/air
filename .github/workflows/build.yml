@@ -38,7 +38,7 @@ jobs:
           CI: "true"
         run: go install github.com/go-delve/delve/cmd/dlv@latest && go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
       - name: Upload unit coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.txt
@@ -78,7 +78,7 @@ jobs:
           go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
           test -s coverage.txt
       - name: Upload unit coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.txt
