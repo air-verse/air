@@ -35,21 +35,12 @@ func run(m *testing.M) int {
 	if runtime.GOOS == "windows" {
 		airBin += ".exe"
 	}
-	args := []string{"build", "-o", airBin}
-	coverDir := os.Getenv("GOCOVERDIR")
-	if coverDir != "" {
-		// Instrument Air itself so child processes report their own coverage.
-		args = append(args, "-cover", "-covermode=atomic")
-	}
-	cmd := exec.Command("go", append(args, ".")...)
-	cmd.Dir = ".."
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := buildAir(airBin); err != nil {
 		fmt.Fprintf(os.Stderr, "build air: %v\n", err)
 		return 1
 	}
 	code := m.Run()
+	coverDir := os.Getenv("GOCOVERDIR")
 	if code != 0 || coverDir == "" {
 		return code
 	}
@@ -67,4 +58,18 @@ func run(m *testing.M) int {
 		}
 	}
 	return 0
+}
+
+// buildAir builds air to bin, passing any extra args to go build.
+func buildAir(bin string, extra ...string) error {
+	args := append([]string{"build", "-o", bin}, extra...)
+	if os.Getenv("GOCOVERDIR") != "" {
+		// Instrument Air itself so child processes report their own coverage.
+		args = append(args, "-cover", "-covermode=atomic")
+	}
+	cmd := exec.Command("go", append(args, ".")...)
+	cmd.Dir = ".."
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
