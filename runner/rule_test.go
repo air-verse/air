@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -107,6 +108,39 @@ func TestRuleMatches(t *testing.T) {
 	assert.False(t, e.isRuleDir(filepath.Join(root, "web", "deep")))
 	assert.True(t, e.inRuleDir(filepath.Join(root, "web", "deep")))
 	assert.False(t, e.inRuleDir(filepath.Join(root, "cmd")))
+}
+
+func TestRuleExcludeRegexMatchesSlashPaths(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{{
+		Cmd:          "true",
+		IncludeExt:   []string{"js"},
+		ExcludeRegex: []string{`web/gen/`},
+	}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+	e := &Engine{config: &cfg}
+
+	assert.Equal(t, -1, e.matchRuleIndex(filepath.Join(root, "web", "gen", "app.js")))
+	assert.Equal(t, 0, e.matchRuleIndex(filepath.Join(root, "web", "app.js")))
+}
+
+func TestRuleExcludeRegexWithoutSlashStaysInFilename(t *testing.T) {
+	root := t.TempDir()
+	sep := regexp.QuoteMeta(string(filepath.Separator))
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{{
+		Cmd:          "true",
+		IncludeExt:   []string{"js"},
+		ExcludeRegex: []string{`gen_[^` + sep + `]*\.js$`},
+	}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+	e := &Engine{config: &cfg}
+
+	assert.Equal(t, -1, e.matchRuleIndex(filepath.Join(root, "gen_tools.js")))
+	assert.Equal(t, 0, e.matchRuleIndex(filepath.Join(root, "gen_tools", "main.js")))
 }
 
 func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {

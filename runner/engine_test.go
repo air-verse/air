@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -68,6 +69,40 @@ func TestWatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Should not be fail: %s.", err)
 	}
+}
+
+func TestExcludeRegexMatchesPathSeparators(t *testing.T) {
+	native := regexp.QuoteMeta(filepath.Join("web", "gen"))
+	for _, pattern := range []string{"web/gen/", native} {
+		cfg := defaultConfig()
+		cfg.Build.ExcludeRegex = []string{pattern}
+		require.NoError(t, cfg.preprocess(nil))
+		engine := &Engine{config: &cfg}
+
+		excluded, err := engine.isExcludeRegex(filepath.Join("web", "gen", "x.html"))
+		require.NoError(t, err)
+		assert.True(t, excluded, "pattern: %s", pattern)
+
+		excluded, err = engine.isExcludeRegex(filepath.Join("web", "page.html"))
+		require.NoError(t, err)
+		assert.False(t, excluded, "pattern: %s", pattern)
+	}
+}
+
+func TestExcludeRegexWithoutSlashStaysInFilename(t *testing.T) {
+	sep := regexp.QuoteMeta(string(filepath.Separator))
+	cfg := defaultConfig()
+	cfg.Build.ExcludeRegex = []string{`gen_[^` + sep + `]*\.go$`}
+	require.NoError(t, cfg.preprocess(nil))
+	engine := &Engine{config: &cfg}
+
+	excluded, err := engine.isExcludeRegex(filepath.Join("src", "gen_tools.go"))
+	require.NoError(t, err)
+	assert.True(t, excluded)
+
+	excluded, err = engine.isExcludeRegex(filepath.Join("src", "gen_tools", "main.go"))
+	require.NoError(t, err)
+	assert.False(t, excluded)
 }
 
 func TestRegexes(t *testing.T) {

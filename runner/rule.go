@@ -34,7 +34,7 @@ func (e *Engine) ruleMatches(r *cfgRule, path string) bool {
 		}
 	}
 	for _, re := range r.regexCompiled {
-		if re.MatchString(path) {
+		if matchPathRegex(re, path) {
 			return false
 		}
 	}
