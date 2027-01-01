@@ -275,7 +275,10 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Only the copy in w is filtered: resp.Header is still needed intact below
 	// to detect streaming responses.
 	delHopByHopHeaders(w.Header())
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	// Keep the app's own value: browsers reject "*" for requests with credentials.
+	if len(w.Header().Values("Access-Control-Allow-Origin")) == 0 {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
 	w.Header().Add("Via", viaHeaderValue)
 
 	// Determine if this is a streaming response
