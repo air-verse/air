@@ -365,6 +365,29 @@ func TestCleanOnExitKeepsProject(t *testing.T) {
 	}
 }
 
+func TestCleanOnExitKeepsParentOfReplacedRoot(t *testing.T) {
+	e := newFailureTestEngine(t)
+	t.Chdir(t.TempDir())
+	team := filepath.Join(t.TempDir(), "team")
+	root := filepath.Join(team, "app")
+	moved := filepath.Join(team, "app.old")
+	writeFile(t, filepath.Join(root, "main.go"), "data")
+	e.config.Root = root
+	e.config.TmpDir = ".."
+	e.config.Misc.CleanOnExit = true
+	logs := captureEngineLog(e, "main")
+
+	// The project is swapped for a symlink to another directory while air runs.
+	require.NoError(t, os.Rename(root, moved))
+	if err := os.Symlink(t.TempDir(), root); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	e.cleanup()
+
+	assert.FileExists(t, filepath.Join(moved, "main.go"))
+	assert.Contains(t, logs.String(), "not deleting")
+}
+
 func TestCleanOnExitLogsDeleteError(t *testing.T) {
 	e := newFailureTestEngine(t)
 	// os.RemoveAll rejects paths ending in a dot on every platform.
