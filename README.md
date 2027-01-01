@@ -294,6 +294,20 @@ env_files = [".env.development", ".env"]
 
 If any file has a syntax error, Air keeps the previous environment for both the build and the app.
 
+### When a pre-build command fails
+
+Air runs `build.pre_cmd` in order before each build. If a command fails, Air logs the error and skips the remaining pre-build commands. By default, it still runs `build.cmd`.
+
+If your build depends on generated files, set `stop_on_error` in the main `[build]` section so a failed generator cannot trigger a build with stale files.
+
+```toml
+[build]
+pre_cmd = ["go generate ./..."]
+stop_on_error = true
+```
+
+With this setting, a failed pre-build command stops the running binary and skips the build and run for that cycle. Air keeps watching for changes.
+
 ### Platform-specific build overrides
 
 You can override build settings per OS with `[build.windows]`, `[build.darwin]`, and `[build.linux]`. These blocks override the base `[build]` values when running on the matching platform. Only the following fields are supported in platform blocks: `pre_cmd`, `cmd`, `post_cmd`, `bin`, `entrypoint`, `full_bin`, `args_bin`.

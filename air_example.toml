@@ -57,7 +57,9 @@ poll_interval = 500 # ms
 # It's not necessary to trigger build each time file changes if it's too frequent.
 # A change during a build kills that build's pre_cmd and cmd and starts a new build.
 delay = 0 # ms
-# Stop running old binary when build errors occur.
+# Stop the running binary on build errors. If a pre_cmd fails, true also
+# skips the build and run for this cycle. With false (the default), the
+# build continues. Either way, Air skips the remaining pre_cmd commands.
 stop_on_error = true
 # Send Interrupt signal before killing process (ignored on Windows; uses TASKKILL)
 send_interrupt = false
