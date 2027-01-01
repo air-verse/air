@@ -185,6 +185,9 @@ func (w *filePoller) watch(item *itemToWatch, handle *watchHandle) {
 			if err := w.sendErr(err, stop); err != nil {
 				return
 			}
+			// Keep the last valid snapshot so a transient poll error does not
+			// wipe item.left and emit spurious Create events once it clears.
+			continue
 		}
 
 		item.left, item.right = item.right, item.left
