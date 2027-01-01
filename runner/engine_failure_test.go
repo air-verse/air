@@ -201,6 +201,42 @@ func TestEngineEnvReloadAfterParseError(t *testing.T) {
 	assert.False(t, exists, "removing the file should still unload its keys")
 }
 
+func TestEngineEnvParseErrorHidesFileContents(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"bad key name", "BAD-KEY=fake-secret-1\nOTHER=fake-secret-2\n"},
+		{"unterminated quote", "TOKEN=\"fake-secret-1\nOTHER=fake-secret-2\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			logs := captureEngineLog(e, "runner")
+			path := filepath.Join(e.config.Root, ".env")
+			e.config.EnvFiles = []string{path}
+			writeFile(t, path, tt.content)
+
+			e.loadEnvFile()
+
+			assert.Equal(t, fmt.Sprintf("failed to parse env file %q: invalid syntax", path), logs.String())
+			assert.NotContains(t, logs.String(), "fake-secret")
+		})
+	}
+}
+
+func TestEngineEnvReadErrorKeepsDetail(t *testing.T) {
+	e := newFailureTestEngine(t)
+	logs := captureEngineLog(e, "runner")
+	// A directory opens fine but cannot be read.
+	e.config.EnvFiles = []string{e.config.Root}
+
+	e.loadEnvFile()
+
+	assert.Contains(t, logs.String(), "failed to parse env file")
+	assert.NotContains(t, logs.String(), "invalid syntax")
+}
+
 func TestEngineRejectsDanglingTmpDir(t *testing.T) {
 	e := newFailureTestEngine(t)
 	target := filepath.Join(e.config.Root, "missing")
