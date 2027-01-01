@@ -365,6 +365,18 @@ func TestCleanOnExitKeepsProject(t *testing.T) {
 	}
 }
 
+func TestCleanOnExitLogsDeleteError(t *testing.T) {
+	e := newFailureTestEngine(t)
+	// os.RemoveAll rejects paths ending in a dot on every platform.
+	e.config.TmpDir = filepath.Join(t.TempDir(), "tmp") + string(filepath.Separator) + "."
+	e.config.Misc.CleanOnExit = true
+	logs := captureEngineLog(e, "main")
+
+	e.cleanup()
+
+	assert.Contains(t, logs.String(), "failed to delete tmp dir")
+}
+
 func TestFilesystemRootIsUnsafeToDelete(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Root = t.TempDir()
