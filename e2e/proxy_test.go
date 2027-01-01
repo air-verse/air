@@ -203,6 +203,9 @@ func TestProxyHoldsPostUntilAppIsBack(t *testing.T) {
 	// Break the build so the app is down, then send the request.
 	replaceInFile(t, main, `const msg = "v1"`, `const msg = "v1" +`)
 	waitForBody(t, p.appURL+"/echo", "")
+	// Windows stops the app before building, so the app being down does not
+	// mean the broken build has run yet.
+	p.air.waitForLogCount(t, "failed to build", 1)
 
 	type result struct {
 		body string
