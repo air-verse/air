@@ -954,6 +954,31 @@ func TestFormatPath(t *testing.T) {
 	})
 }
 
+// startCmdWithSIGINTTrap starts a shell that runs action on SIGINT and returns once the trap is
+// installed. A fixed sleep is not enough: on a busy machine SIGINT can arrive before the trap.
+func startCmdWithSIGINTTrap(t *testing.T, e *Engine, action string) *exec.Cmd {
+	t.Helper()
+
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("AIR_TEST_READY", ready)
+
+	// Use short sleeps because the shell runs the trap only after its foreground child exits.
+	cmd, _, _, err := e.startCmd(fmt.Sprintf(
+		`sh -c 'trap "%s" INT; : > "$AIR_TEST_READY"; while :; do sleep 0.05; done'`, action))
+	require.NoError(t, err, "failed to start command")
+
+	err = waitForCondition(t, 10*time.Second, func() bool {
+		_, statErr := os.Stat(ready)
+		return statErr == nil
+	}, "SIGINT trap to be installed")
+	if err != nil {
+		_ = killProcessTree(cmd.Process.Pid)
+		_ = cmd.Wait()
+	}
+	require.NoError(t, err)
+	return cmd
+}
+
 // Test_killCmd_SendInterrupt_FastGracefulExit is a regression test for issue #671.
 // It verifies that when a process exits quickly after receiving SIGINT, Air detects
 // this and returns immediately instead of waiting the full kill_delay.
@@ -979,12 +1004,7 @@ func Test_killCmd_SendInterrupt_FastGracefulExit(t *testing.T) {
 
 	// Process that exits immediately on SIGINT
 	// trap "exit 0" INT means: exit cleanly when receiving SIGINT
-	// sleep 100 means: if no signal, run for 100 seconds
-	cmd, _, _, err := e.startCmd(`sh -c 'trap "exit 0" INT; sleep 100'`)
-	require.NoError(t, err, "failed to start command")
-
-	// Give the process a moment to start and set up the signal handler
-	time.Sleep(100 * time.Millisecond)
+	cmd := startCmdWithSIGINTTrap(t, &e, "exit 0")
 
 	start := time.Now()
 	pid, err := e.killCmd(cmd)
@@ -1028,11 +1048,7 @@ func Test_killCmd_SendInterrupt_IgnoresSIGINT(t *testing.T) {
 
 	// Process that ignores SIGINT
 	// trap "" INT means: ignore SIGINT signal
-	cmd, _, _, err := e.startCmd(`sh -c 'trap "" INT; sleep 100'`)
-	require.NoError(t, err, "failed to start command")
-
-	// Give the process a moment to start and set up the signal handler
-	time.Sleep(100 * time.Millisecond)
+	cmd := startCmdWithSIGINTTrap(t, &e, "")
 
 	start := time.Now()
 	pid, err := e.killCmd(cmd)
@@ -1076,11 +1092,7 @@ func Test_killCmd_SendInterrupt_SlowGracefulExit(t *testing.T) {
 
 	// Process that takes 300ms to exit after SIGINT (simulating cleanup)
 	// trap "sleep 0.3; exit 0" INT means: when SIGINT received, sleep 300ms then exit
-	cmd, _, _, err := e.startCmd(`sh -c 'trap "sleep 0.3; exit 0" INT; sleep 100'`)
-	require.NoError(t, err, "failed to start command")
-
-	// Give the process a moment to start and set up the signal handler
-	time.Sleep(100 * time.Millisecond)
+	cmd := startCmdWithSIGINTTrap(t, &e, "sleep 0.3; exit 0")
 
 	start := time.Now()
 	pid, err := e.killCmd(cmd)
