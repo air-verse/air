@@ -763,7 +763,7 @@ func resolveSymlinks(path string) string {
 // openParent opens the directory that holds path, and returns it with the last
 // element of path. It fails for a filesystem root, which has no parent.
 func openParent(path string) (*os.Root, string, error) {
-	dir, name := filepath.Split(strings.TrimRight(path, "/"+string(filepath.Separator)))
+	dir, name := filepath.Split(strings.TrimRight(filepath.FromSlash(path), string(filepath.Separator)))
 	if name == "" {
 		return nil, "", fmt.Errorf("%s is a filesystem root", path)
 	}
