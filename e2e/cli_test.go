@@ -181,7 +181,8 @@ func TestHelpListsCommandsAndFlags(t *testing.T) {
 	t.Parallel()
 	res := runAir(t, t.TempDir(), nil, "-h")
 	require.Zero(t, res.exitCode)
-	output := res.stdout + res.stderr
+	assert.Empty(t, res.stdout)
+	output := res.stderr
 	assert.Contains(t, output, "init")
 	assert.Contains(t, output, "-build.cmd")
 	assert.Contains(t, output, "-v")
