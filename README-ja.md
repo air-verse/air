@@ -214,6 +214,8 @@ air --help
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
+設定ファイルの `color.mode` よりも `-color` が優先されます。`-color` と `--color.mode` を両方指定した場合は、最後の指定が有効です。
+
 `--build.send_interrupt` を有効にすると、`--build.kill_delay` にミリ秒数または Go の時間表記を指定できます。`1500` と `1.5s` はどちらもプロセスの終了を 1.5 秒間待ちます。負の値はゼロとして扱われます。
 
 Linux では、Air は `SIGKILL` の送信後、検出してシグナルを送信できた子孫プロセスの終了を合計で最大 3 秒間待ちます。この確認はベストエフォートです。プロセスの検出漏れやタイムアウトにより、次の起動時にポートがまだ使用中の場合があります。シェルが `SIGINT` を受けて終了した場合、Air はこの待機を省略します。

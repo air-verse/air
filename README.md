@@ -214,6 +214,8 @@ If you want to configure the build command and run command, you can use the foll
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
+`-color` overrides `color.mode` in the config file. If you pass both `-color` and `--color.mode`, the last flag wins.
+
 With `--build.send_interrupt` enabled, `--build.kill_delay` accepts milliseconds or a Go duration. For example, `1500` and `1.5s` both allow the process 1.5 seconds to exit. Negative values are treated as zero.
 
 On Linux, after sending `SIGKILL`, Air waits up to 3 seconds in total for the descendants it found and signaled to exit. This is a best-effort check. A missed process or a timeout can leave a port in use when the next run starts. If the shell exits after `SIGINT`, Air skips this wait.

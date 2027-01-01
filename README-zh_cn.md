@@ -214,6 +214,8 @@ air --help
 air --build.cmd "go build -o bin/api cmd/run.go" --build.entrypoint "./bin/api"
 ```
 
+`-color` 会覆盖配置文件中的 `color.mode`。如果同时指定 `-color` 和 `--color.mode`，则以最后一个参数为准。
+
 启用 `--build.send_interrupt` 后，`--build.kill_delay` 可以使用毫秒数或 Go 时长字符串。例如，`1500` 和 `1.5s` 都会给进程 1.5 秒的退出时间。负值按零处理。
 
 在 Linux 上，Air 发送 `SIGKILL` 后，会等待它找到并成功发出信号的后代进程退出，整个等待过程最长为 3 秒。Air 只能尽力检查。如果遗漏了进程或等待超时，下次启动时端口可能仍被占用。如果 shell 在收到 `SIGINT` 后退出，Air 会跳过这一步。

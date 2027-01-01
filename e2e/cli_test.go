@@ -144,6 +144,39 @@ func TestColorMode(t *testing.T) {
 	}
 }
 
+func TestColorFlagOverridesConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		config, mode string
+		colored      bool
+	}{
+		{"never", "always", true},
+		{"always", "never", false},
+		{"always", "auto", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			res := runMissingRoot(t, fmt.Sprintf("[color]\nmode = %q\n", tc.config), "-color", tc.mode)
+			assert.Contains(t, res.stderr, "failed to watch")
+			assert.Equal(t, tc.colored, strings.Contains(res.stderr, "\x1b["))
+		})
+	}
+}
+
+// -color and --color.mode set the same value, so an invalid one only counts when it comes last.
+func TestLastColorFlagWins(t *testing.T) {
+	t.Parallel()
+	for _, flags := range [][2]string{{"-color", "--color.mode"}, {"--color.mode", "-color"}} {
+		t.Run(flags[0]+" first", func(t *testing.T) {
+			res := runMissingRoot(t, "", flags[0], "bad", flags[1], "always")
+			assert.Contains(t, res.stderr, "failed to watch")
+			assert.Contains(t, res.stderr, "\x1b[")
+
+			res = runMissingRoot(t, "", flags[0], "always", flags[1], "bad")
+			assert.Contains(t, res.stderr, "unsupported color mode: bad")
+		})
+	}
+}
+
 func TestHelpListsCommandsAndFlags(t *testing.T) {
 	t.Parallel()
 	res := runAir(t, t.TempDir(), nil, "-h")
