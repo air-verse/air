@@ -157,6 +157,27 @@ func TestProxy_handler(t *testing.T) {
 	}
 }
 
+func TestProxy_handler_DoubleSlashPost(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		fmt.Fprintf(w, "app got %s %s %s", r.Method, r.RequestURI, body)
+	}))
+	defer app.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, app)})
+	front := httptest.NewServer(proxy.server.Handler)
+	defer front.Close()
+
+	resp, err := http.Post(front.URL+"/fetch/https://example.com/x.png?a=1//2", "text/plain", strings.NewReader("hello"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "app got POST /fetch/https://example.com/x.png?a=1//2 hello", string(got))
+}
+
 func TestProxy_proxyHandler(t *testing.T) {
 	tests := []struct {
 		name   string
