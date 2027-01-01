@@ -250,9 +250,7 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
-		if req.Body, err = req.GetBody(); err != nil {
-			break
-		}
+		req.Body, _ = req.GetBody() // cannot fail: the body is a bytes.Reader
 		resp, err = p.client.Do(req.WithContext(ctx))
 	}
 	if err == nil {

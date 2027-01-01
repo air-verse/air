@@ -1,10 +1,12 @@
 package runner
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLogFilteringWithDebug(t *testing.T) {
@@ -55,4 +57,24 @@ func TestIncludeDirsOutsideProject(t *testing.T) {
 	cfg.Build.normalizeIncludeDirs("")
 	assert.Empty(t, cfg.Build.includeDirAbs)
 	assert.Empty(t, cfg.Build.extraIncludeDirs)
+}
+
+// "link/.." means the parent of the link's target to the OS, but the current directory once the
+// path is cleaned. If the cleaned path does not exist, the answer is unknown.
+func TestContainsDirMissingCleanedPath(t *testing.T) {
+	outside := t.TempDir()
+	for _, dir := range []string{"target", "project"} {
+		require.NoError(t, os.Mkdir(filepath.Join(outside, dir), 0o755))
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Symlink(filepath.Join(outside, "target"), "link"); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	dir, err := os.Stat(outside)
+	require.NoError(t, err)
+
+	sep := string(filepath.Separator)
+	holds, err := containsDir(dir, "link"+sep+".."+sep+"project")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.False(t, holds)
 }

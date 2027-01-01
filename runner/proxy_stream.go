@@ -76,16 +76,13 @@ func (stream *ProxyStream) broadcast(msg StreamMessage) {
 	defer stream.mu.Unlock()
 
 	for _, sub := range stream.subscribers {
-		select {
-		case sub.msgCh <- msg:
-		default:
-			select {
-			case <-sub.msgCh:
-			default:
-			}
+		// Only broadcast sends, and the buffer holds one message, so one of the
+		// cases is always ready and this never blocks on a slow subscriber.
+		for sent := false; !sent; {
 			select {
 			case sub.msgCh <- msg:
-			default:
+				sent = true
+			case <-sub.msgCh: // drop the stale message
 			}
 		}
 	}
