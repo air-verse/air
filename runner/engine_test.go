@@ -89,6 +89,22 @@ func TestExcludeRegexMatchesPathSeparators(t *testing.T) {
 	}
 }
 
+func TestExcludeRegexWithoutSlashStaysInFilename(t *testing.T) {
+	sep := regexp.QuoteMeta(string(filepath.Separator))
+	cfg := defaultConfig()
+	cfg.Build.ExcludeRegex = []string{`gen_[^` + sep + `]*\.go$`}
+	require.NoError(t, cfg.preprocess(nil))
+	engine := &Engine{config: &cfg}
+
+	excluded, err := engine.isExcludeRegex(filepath.Join("src", "gen_tools.go"))
+	require.NoError(t, err)
+	assert.True(t, excluded)
+
+	excluded, err = engine.isExcludeRegex(filepath.Join("src", "gen_tools", "main.go"))
+	require.NoError(t, err)
+	assert.False(t, excluded)
+}
+
 func TestRegexes(t *testing.T) {
 	engine, err := NewEngine("", nil, true)
 	if err != nil {
