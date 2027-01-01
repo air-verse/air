@@ -1182,7 +1182,7 @@ func (e *Engine) cleanup() {
 	e.running.Store(false)
 }
 
-// deleteTmpDir deletes tmp_dir unless it is or contains the project. The check
+// deleteTmpDir deletes tmp_dir unless it is or may contain the project. The check
 // and the deletion share a handle on the parent directory, so swapping a symlink
 // in the path in between cannot redirect the deletion.
 func (e *Engine) deleteTmpDir() error {
@@ -1198,7 +1198,12 @@ func (e *Engine) deleteTmpDir() error {
 	if err != nil {
 		return err
 	}
-	if e.config.holdsProject(info) {
+	holds, err := e.config.holdsProject(info)
+	if err != nil {
+		e.mainLog("not deleting %s: cannot check if it contains the project or working directory: %v", tmp, err)
+		return nil
+	}
+	if holds {
 		e.mainLog("not deleting %s: it contains the project or working directory", tmp)
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -448,6 +449,60 @@ func TestCleanOnExitIgnoresSymlinkSwap(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(scratch, name))
 		})
 	}
+}
+
+func TestCleanOnExitKeepsTmpDirWhenCheckFails(t *testing.T) {
+	tests := []struct {
+		name string
+		// lose moves the project into tmpDir, out of air's sight.
+		lose func(t *testing.T, e *Engine, project, tmpDir string)
+	}{
+		{name: "missing root", lose: func(t *testing.T, e *Engine, project, tmpDir string) {
+			e.config.Root = project
+			require.NoError(t, os.Rename(project, filepath.Join(tmpDir, "project")))
+		}},
+		{name: "missing working directory", lose: func(t *testing.T, _ *Engine, project, tmpDir string) {
+			if runtime.GOOS == PlatformWindows {
+				t.Skip("the working directory cannot be removed on Windows")
+			}
+			require.NoError(t, os.Rename(project, filepath.Join(tmpDir, "project")))
+			gone := filepath.Join(t.TempDir(), "gone")
+			require.NoError(t, os.Mkdir(gone, 0o755))
+			t.Chdir(gone)
+			require.NoError(t, os.Remove(gone))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newFailureTestEngine(t)
+			t.Chdir(t.TempDir())
+			project := filepath.Join(t.TempDir(), "project")
+			writeFile(t, filepath.Join(project, "main.go"), "data")
+			e.config.TmpDir = t.TempDir()
+			e.config.Misc.CleanOnExit = true
+			logs := captureEngineLog(e, "main")
+
+			tt.lose(t, e, project, e.config.TmpDir)
+			e.cleanup()
+
+			assert.FileExists(t, filepath.Join(e.config.TmpDir, "project", "main.go"))
+			assert.Contains(t, logs.String(), "not deleting")
+		})
+	}
+}
+
+func TestCleanOnExitWithRelativeRoot(t *testing.T) {
+	e := newFailureTestEngine(t)
+	t.Chdir(t.TempDir())
+	writeFile(t, "main.go", "data")
+	writeFile(t, filepath.Join("tmp", "main"), "data")
+	e.config.Root = "."
+	e.config.Misc.CleanOnExit = true
+
+	e.cleanup()
+
+	assert.NoDirExists(t, "tmp")
+	assert.FileExists(t, "main.go")
 }
 
 func TestCleanOnExitLogsDeleteError(t *testing.T) {

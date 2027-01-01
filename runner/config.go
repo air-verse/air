@@ -926,12 +926,15 @@ func (c *Config) tmpPath() string {
 
 // holdsProject reports whether dir is or contains the project root or the
 // working directory.
-func (c *Config) holdsProject(dir os.FileInfo) bool {
-	if containsDir(dir, c.Root) {
-		return true
+func (c *Config) holdsProject(dir os.FileInfo) (bool, error) {
+	if holds, err := containsDir(dir, c.Root); holds || err != nil {
+		return holds, err
 	}
 	wd, err := os.Getwd()
-	return err == nil && containsDir(dir, wd)
+	if err != nil {
+		return false, err
+	}
+	return containsDir(dir, wd)
 }
 
 func (c *Config) testDataPath() string {

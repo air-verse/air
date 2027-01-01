@@ -767,6 +767,9 @@ func openParent(path string) (*os.Root, string, error) {
 	if name == "" {
 		return nil, "", fmt.Errorf("%s is a filesystem root", path)
 	}
+	if dir == "" {
+		dir = "."
+	}
 	root, err := os.OpenRoot(dir)
 	return root, name, err
 }
@@ -774,13 +777,22 @@ func openParent(path string) (*os.Root, string, error) {
 // containsDir reports whether dir is target or one of its parents. It compares
 // file identity, as the same directory can be spelled differently through
 // symlinks or on case-insensitive filesystems. The parents of target as written
-// are checked too, as target may have been replaced by a symlink.
-func containsDir(dir os.FileInfo, target string) bool {
-	for _, p := range []string{filepath.Clean(target), resolveSymlinks(target)} {
+// are checked too, as target may have been replaced by a symlink. It fails if
+// any of them cannot be looked up, as the answer is then unknown.
+func containsDir(dir os.FileInfo, target string) (bool, error) {
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range []string{filepath.Clean(target), resolved} {
 		for {
 			for _, stat := range []func(string) (os.FileInfo, error){os.Stat, os.Lstat} {
-				if info, err := stat(p); err == nil && os.SameFile(dir, info) {
-					return true
+				info, err := stat(p)
+				if err != nil {
+					return false, err
+				}
+				if os.SameFile(dir, info) {
+					return true, nil
 				}
 			}
 			parent := filepath.Dir(p)
@@ -790,5 +802,5 @@ func containsDir(dir os.FileInfo, target string) bool {
 			p = parent
 		}
 	}
-	return false
+	return false, nil
 }
