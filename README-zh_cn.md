@@ -252,6 +252,8 @@ startup_banner = ""
 
 使用 `build.entrypoint` 指定 `build.cmd` 构建出的二进制文件，以及它的执行方式。该值可以是字符串（只指定可执行文件），也可以是字符串数组。使用数组时，第一个元素是可执行文件（相对于 `root` 解析；如果其中不含路径分隔符，则从 `$PATH` 中查找），其余元素都会作为默认参数。`build.args_bin` 和命令行传入的参数会追加在这些内联参数之后。旧的 `build.bin` 字段已弃用，将在未来的版本中移除，请优先使用 entrypoint 的写法。
 
+如果配置文件和命令行都未指定 `build.bin`，Air 不会显示该警告。
+
 ```toml
 [build]
 entrypoint = ["./tmp/main"]

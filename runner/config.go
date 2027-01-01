@@ -283,7 +283,7 @@ func (t sliceTransformer) Transformer(typ reflect.Type) func(dst, src reflect.Va
 
 // InitConfig initializes the configuration.
 func InitConfig(path string, cmdArgs map[string]TomlInfo) (*Config, error) {
-	ret, fromFile, err := initConfigWithoutPreprocess(path)
+	ret, binExplicit, err := initConfigWithoutPreprocess(path)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +292,7 @@ func InitConfig(path string, cmdArgs map[string]TomlInfo) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	warnDeprecatedBin(ret, fromFile || hasChangedArg(cmdArgs, "build.bin"))
+	warnDeprecatedBin(ret, binExplicit || hasChangedArg(cmdArgs, "build.bin"))
 
 	return ret, nil
 }
@@ -346,8 +346,10 @@ func initConfigWithoutPreprocess(path string) (*Config, bool, error) {
 	// mergo skips zero values, which would drop an explicit keep_scroll = false.
 	ret.Screen = cfg.Screen
 
-	applyBuildOverrides(&ret.Build, platformBuildOverrides(&ret.Build, runtime.GOOS))
-	return ret, fromFile, err
+	override := platformBuildOverrides(&ret.Build, runtime.GOOS)
+	applyBuildOverrides(&ret.Build, override)
+	binExplicit := fromFile && (cfg.Build.Bin != "" || (override != nil && override.Bin != ""))
+	return ret, binExplicit, err
 }
 
 func writeDefaultConfig() (string, error) {

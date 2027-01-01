@@ -252,6 +252,8 @@ startup_banner = ""
 
 使用 `build.entrypoint` 指定 `build.cmd` 建構出的執行檔，以及它的執行方式。這個值可以是字串（只指定執行檔），也可以是字串陣列。使用陣列時，第一個元素是執行檔（相對於 `root` 解析；若其中不含路徑分隔符號，則從 `$PATH` 中尋找），其餘元素都會被視為預設參數。`build.args_bin` 與命令列傳入的參數會附加在這些內聯參數之後。舊的 `build.bin` 欄位已被棄用，未來版本會移除，請優先使用 entrypoint 的寫法。
 
+如果設定檔和命令列都未指定 `build.bin`，Air 不會顯示該警告。
+
 ```toml
 [build]
 entrypoint = ["./tmp/main"]
