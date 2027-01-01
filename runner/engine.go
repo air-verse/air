@@ -644,7 +644,14 @@ func (e *Engine) loadEnvFile() {
 		defer file.Close()
 		fileEnv, err := godotenv.Parse(file)
 		if err != nil {
-			e.runnerLog("failed to parse env file %q: %s", envPath, err.Error())
+			// Parser errors quote the file contents, which may hold secrets.
+			// Only read errors are safe to log.
+			detail := "invalid syntax"
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				detail = err.Error()
+			}
+			e.runnerLog("failed to parse env file %q: %s", envPath, detail)
 			return
 		}
 		parsed = append(parsed, fileEnv)
