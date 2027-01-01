@@ -98,6 +98,7 @@ func NewProxy(cfg *cfgProxy) *Proxy {
 		},
 		stream: NewProxyStream(),
 	}
+	p.server.Handler = p.handler()
 	return p
 }
 
@@ -112,9 +113,6 @@ func (p *Proxy) run(onListen func(net.Addr), exit exiter) {
 		exit.Exit(1)
 		return
 	}
-	http.HandleFunc("/", p.proxyHandler)
-	http.HandleFunc("/__air_internal/sse", p.reloadHandler)
-	http.HandleFunc("GET /__air_internal/worker.js", p.workerScriptHandler)
 	if onListen != nil {
 		onListen(listener.Addr())
 	}
@@ -122,6 +120,23 @@ func (p *Proxy) run(onListen func(net.Addr), exit exiter) {
 		log.Printf("proxy: %v", err)
 		exit.Exit(1)
 	}
+}
+
+// handler serves air's own endpoints and proxies every other request.
+func (p *Proxy) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", p.proxyHandler)
+	mux.HandleFunc("/__air_internal/sse", p.reloadHandler)
+	mux.HandleFunc("GET /__air_internal/worker.js", p.workerScriptHandler)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__air_internal/") {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		// A ServeMux redirects paths such as "/a//b" to their clean form. Only
+		// the app can tell whether it wants that, so skip the mux here.
+		p.proxyHandler(w, r)
+	})
 }
 
 func (p *Proxy) Reload() {

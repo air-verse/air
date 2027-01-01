@@ -81,16 +81,7 @@ func TestProxyBindAddress(t *testing.T) {
 	}
 }
 
-// Proxy.run registers its routes on the process-wide mux.
-func isolateProxyMux(t *testing.T) {
-	t.Helper()
-	old := http.DefaultServeMux
-	http.DefaultServeMux = http.NewServeMux()
-	t.Cleanup(func() { http.DefaultServeMux = old })
-}
-
 func TestProxy_run(t *testing.T) {
-	isolateProxyMux(t)
 	_ = os.Unsetenv(airWd)
 	cfg := &cfgProxy{
 		Enabled:   true,
@@ -114,7 +105,6 @@ func TestProxy_run(t *testing.T) {
 }
 
 func TestProxyReportsListeningAddress(t *testing.T) {
-	isolateProxyMux(t)
 	proxy := NewProxy(&cfgProxy{ProxyPort: 0})
 	exit := &testExiter{t: t, expectCode: 1}
 	var listening net.Addr
@@ -128,6 +118,43 @@ func TestProxyReportsListeningAddress(t *testing.T) {
 	addr := listening.(*net.TCPAddr)
 	assert.True(t, addr.IP.IsLoopback())
 	assert.Positive(t, addr.Port)
+}
+
+func TestProxy_handler(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "app got %s %s", r.Method, r.RequestURI)
+	}))
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+
+	tests := []struct {
+		name   string
+		method string
+		target string
+		want   string
+	}{
+		{"plain path", http.MethodGet, "/a/b?q=1", "app got GET /a/b?q=1"},
+		{"URL inside the path", http.MethodGet, "/fetch/https://example.com/x.png", "app got GET /fetch/https://example.com/x.png"},
+		{"leading double slash", http.MethodGet, "//a", "app got GET //a"},
+		{"dot segments", http.MethodPost, "/a/../b", "app got POST /a/../b"},
+		{"unknown internal path", http.MethodGet, "/__air_internal/other", "app got GET /__air_internal/other"},
+		{"worker script", http.MethodGet, "/__air_internal/worker.js", WorkerScript},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "/", nil)
+			var err error
+			req.RequestURI = tt.target
+			req.URL, err = url.ParseRequestURI(tt.target)
+			require.NoError(t, err)
+
+			rec := httptest.NewRecorder()
+			proxy.server.Handler.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, tt.want, rec.Body.String())
+		})
+	}
 }
 
 func TestProxy_proxyHandler(t *testing.T) {
