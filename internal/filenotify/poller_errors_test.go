@@ -103,3 +103,94 @@ func TestPollerUnreadableDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o700))
 	require.NoError(t, w.Add(dir), "a failed snapshot must not register a watch")
 }
+
+func TestPollerErrorPreservesSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "main.go")
+		require.NoError(t, os.WriteFile(file, []byte("package main\n"), 0o600))
+
+		item, err := newItemToWatch(dir)
+		require.NoError(t, err)
+		require.NotNil(t, item.left.FileInfo)
+		require.Contains(t, item.left.entries, "main.go")
+
+		// Trigger a non-NotExist stat error (EINVAL on every OS) on the next poll
+		// without mutating item concurrently with the watch goroutine.
+		item.filename = filepath.Join(dir, "invalid\x00path")
+
+		w, ok := NewPollingWatcher(time.Second).(*filePoller)
+		require.True(t, ok)
+		handle := &watchHandle{stop: make(chan struct{}), exited: make(chan struct{})}
+		go w.watch(item, handle)
+
+		select {
+		case err := <-w.Errors():
+			require.Error(t, err)
+		case ev := <-w.Events():
+			t.Fatalf("expected a stat error, got %v", ev)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing stat error")
+		}
+
+		close(handle.stop)
+		<-handle.exited
+
+		// The failed poll must not replace item.left with the cleared snapshot.
+		require.NotNil(t, item.left.FileInfo)
+		require.Contains(t, item.left.entries, "main.go")
+
+		// Once the transient error clears, polling the unchanged directory must
+		// report no spurious Create events.
+		item.filename = dir
+		evs, err := item.checkForChanges()
+		require.NoError(t, err)
+		require.Empty(t, evs)
+	})
+}
+
+func TestPollerTransientReadDirErrorEmitsNoSpuriousEvents(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod does not control directory read access on Windows")
+	}
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.go")
+	require.NoError(t, os.WriteFile(file, []byte("package main\n"), 0o600))
+
+	require.NoError(t, os.Chmod(dir, 0o100))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if f, err := os.Open(dir); err == nil {
+		f.Close()
+		t.Skip("process can read directories without read permission")
+	}
+	require.NoError(t, os.Chmod(dir, 0o700))
+
+	synctest.Test(t, func(t *testing.T) {
+		w := NewPollingWatcher(time.Second)
+		defer w.Close()
+		require.NoError(t, w.Add(dir))
+
+		// Make directory listing fail for one poll tick.
+		require.NoError(t, os.Chmod(dir, 0o100))
+		select {
+		case err := <-w.Errors():
+			require.ErrorIs(t, err, os.ErrPermission)
+		case ev := <-w.Events():
+			t.Fatalf("expected permission error, got %v", ev)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing permission error")
+		}
+
+		// Restore read permission without modifying any file. The next poll
+		// must compare against the last valid snapshot and emit no events.
+		require.NoError(t, os.Chmod(dir, 0o700))
+		select {
+		case ev := <-w.Events():
+			t.Fatalf("unexpected event after transient poll error: %v", ev)
+		case err := <-w.Errors():
+			t.Fatalf("unexpected error after restoring permissions: %v", err)
+		case <-time.After(2 * time.Second):
+		}
+	})
+}
