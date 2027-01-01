@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -185,14 +184,6 @@ func TestCmdPath(t *testing.T) {
 
 	assert.Equal(t, "go", cmdPath("go test ./..."))
 	assert.Equal(t, "air", cmdPath("air"))
-}
-
-func TestCopyOutput(t *testing.T) {
-	t.Parallel()
-
-	var out bytes.Buffer
-	copyOutput(&out, strings.NewReader("line1\nline2"))
-	assert.Equal(t, "line1\nline2\n", out.String())
 }
 
 func TestWriteBuildErrorLogAppends(t *testing.T) {
@@ -523,7 +514,7 @@ func Test_killCmd_SendInterrupt_false(t *testing.T) {
 		cmd *exec.Cmd
 	})
 	go func() {
-		cmd, _, _, err := e.startCmd("sh _testdata/run-many-processes.sh")
+		cmd, err := e.startCmd("sh _testdata/run-many-processes.sh")
 		if err != nil {
 			t.Errorf("failed to start command: %v", err)
 			return
@@ -588,7 +579,7 @@ func Test_killCmd_KillsDetachedChildren(t *testing.T) {
 
 	startChan := make(chan *exec.Cmd)
 	go func() {
-		cmd, _, _, err := e.startCmd("sh _testdata/run-detached-process.sh")
+		cmd, err := e.startCmd("sh _testdata/run-detached-process.sh")
 		if err != nil {
 			t.Errorf("failed to start command: %v", err)
 			return
@@ -963,7 +954,7 @@ func startCmdWithSIGINTTrap(t *testing.T, e *Engine, action string) *exec.Cmd {
 	t.Setenv("AIR_TEST_READY", ready)
 
 	// Use short sleeps because the shell runs the trap only after its foreground child exits.
-	cmd, _, _, err := e.startCmd(fmt.Sprintf(
+	cmd, err := e.startCmd(fmt.Sprintf(
 		`sh -c 'trap "%s" INT; : > "$AIR_TEST_READY"; while :; do sleep 0.05; done'`, action))
 	require.NoError(t, err, "failed to start command")
 
@@ -1150,7 +1141,7 @@ func TestStartCmdPreservesColorOutput(t *testing.T) {
 		colorCmd = `printf '\033[31mhello\033[0m'; printf '\033[32mworld\033[0m' >&2`
 	}
 
-	cmd, _, _, err := e.startCmd(colorCmd)
+	cmd, err := e.startCmd(colorCmd)
 	require.NoError(t, err)
 	_ = cmd.Wait()
 

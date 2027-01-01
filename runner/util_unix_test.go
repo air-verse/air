@@ -11,11 +11,9 @@ import (
 
 func TestStartCmdInvalidArgument(t *testing.T) {
 	e := Engine{config: &Config{}}
-	cmd, stdout, stderr, err := e.startCmd("echo a\x00b")
+	cmd, err := e.startCmd("echo a\x00b")
 	require.ErrorIs(t, err, syscall.EINVAL)
 	require.Nil(t, cmd)
-	require.Nil(t, stdout)
-	require.Nil(t, stderr)
 }
 
 func TestKillCmdAlreadyExited(t *testing.T) {

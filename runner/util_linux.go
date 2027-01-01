@@ -3,7 +3,6 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,28 +73,6 @@ func (e *Engine) newCmd(cmd string) *exec.Cmd {
 		Setpgid: true,
 	}
 	return c
-}
-
-func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
-	c := e.newCmd(cmd)
-
-	stderr, err := c.StderrPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	stdout, err := c.StdoutPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
-
-	err = c.Start()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return c, stdout, stderr, nil
 }
 
 func sendSignalToProcessTree(pid int, sig syscall.Signal) error {

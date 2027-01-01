@@ -3,8 +3,6 @@
 package runner
 
 import (
-	"io"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -54,26 +52,4 @@ func (e *Engine) newCmd(cmd string) *exec.Cmd {
 	// Keep PowerShell to avoid cmd.exe sound issues (#707)
 	// Use -NoProfile and -NonInteractive for better performance
 	return exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", cmd)
-}
-
-func (e *Engine) startCmd(cmd string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
-	c := e.newCmd(cmd)
-
-	stderr, err := c.StderrPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	stdout, err := c.StdoutPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
-
-	err = c.Start()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return c, stdout, stderr, err
 }
