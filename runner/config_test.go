@@ -1413,3 +1413,30 @@ func TestInitConfigKeepScroll(t *testing.T) {
 		})
 	}
 }
+
+func TestInitConfigKeepsRerunDelay(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, content string
+		want          int
+	}{
+		{name: "explicit zero", content: "[build]\nrerun_delay = 0\n", want: 0},
+		{name: "explicit value", content: "[build]\nrerun_delay = 200\n", want: 200},
+		{name: "omitted key", content: "[build]\ndelay = 0\n", want: defaultConfig().Build.RerunDelay},
+		{name: "omitted section", content: "[screen]\nkeep_scroll = false\n", want: defaultConfig().Build.RerunDelay},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), dftTOML)
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o644))
+
+			cfg, err := InitConfigForDisplay(path, nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, cfg.Build.RerunDelay)
+			// delay = 0 must keep falling back to the default, see #473.
+			assert.Equal(t, defaultConfig().Build.Delay, cfg.Build.Delay)
+		})
+	}
+}
