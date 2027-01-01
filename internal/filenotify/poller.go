@@ -333,10 +333,16 @@ func checkChange(fi1, fi2 os.FileInfo) fsnotify.Op {
 	if fi1.IsDir() || fi2.IsDir() {
 		return 0
 	}
+	written := fi1.ModTime() != fi2.ModTime() || fi1.Size() != fi2.Size()
+	// One poll can cover both kinds of change. Report the write: Air ignores Chmod events.
+	// Only for regular files: after a Write event Air may read the file, and a named pipe would block.
+	if written && fi1.Mode().IsRegular() && fi2.Mode().IsRegular() {
+		return fsnotify.Write
+	}
 	if fi1.Mode() != fi2.Mode() {
 		return fsnotify.Chmod
 	}
-	if fi1.ModTime() != fi2.ModTime() || fi1.Size() != fi2.Size() {
+	if written {
 		return fsnotify.Write
 	}
 
