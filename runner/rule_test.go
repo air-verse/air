@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -107,6 +108,50 @@ func TestRuleMatches(t *testing.T) {
 	assert.False(t, e.isRuleDir(filepath.Join(root, "web", "deep")))
 	assert.True(t, e.inRuleDir(filepath.Join(root, "web", "deep")))
 	assert.False(t, e.inRuleDir(filepath.Join(root, "cmd")))
+}
+
+func TestRuleWithOnlyIncludeDirMatchesAnyFile(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.Rules = []cfgRule{{Cmd: "true", IncludeDir: []string{"web"}}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+	e := &Engine{config: &cfg}
+
+	assert.Equal(t, 0, e.matchRuleIndex(filepath.Join(root, "web", "LICENSE")))
+	assert.Equal(t, -1, e.matchRuleIndex(filepath.Join(root, "LICENSE")))
+}
+
+func TestRunRuleCoalescesEventsAndLogsFailure(t *testing.T) {
+	e := newFailureTestEngine(t)
+	e.config.Build.Rules = []cfgRule{{Name: "assets", Cmd: "exit 3", Delay: 1}}
+	events := make(chan string, 2)
+	e.ruleEventChs = []chan string{events}
+	failures := make(chan string, 2)
+	e.logger.loggers["runner"] = func(format string, args ...any) {
+		if msg := fmt.Sprintf(format, args...); strings.Contains(msg, "failed to execute cmd") {
+			failures <- msg
+		}
+	}
+	events <- filepath.Join(e.config.Root, "a.js")
+	events <- filepath.Join(e.config.Root, "b.js")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.runRule(0)
+	}()
+	select {
+	case msg := <-failures:
+		assert.Contains(t, msg, "[assets]")
+		assert.Contains(t, msg, "exit status 3")
+	case <-time.After(10 * time.Second):
+		t.Error("rule did not report the failed cmd")
+	}
+	assert.Empty(t, events)
+	close(e.exitCh)
+	<-done
+	assert.Empty(t, failures, "both events must share one run")
 }
 
 func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {

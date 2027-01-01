@@ -232,10 +232,7 @@ func (e *Engine) isBinPath(path string) bool {
 }
 
 func (e *Engine) isExcludeRegex(path string) (bool, error) {
-	regexes, err := e.config.Build.RegexCompiled()
-	if err != nil {
-		return false, err
-	}
+	regexes := e.config.Build.regexCompiled
 	for _, re := range regexes {
 		if re.Match([]byte(path)) {
 			return true, nil
@@ -357,7 +354,6 @@ func adaptToVariousPlatforms(c *Config) {
 	// Use the unix configuration on Windows
 	if runtime.GOOS == PlatformWindows {
 		extName := ".exe"
-		originBin := c.Build.Bin
 
 		// Add .exe to the program, but not to an argument that follows it
 		fields := strings.Fields(c.Build.FullBin)
@@ -365,11 +361,6 @@ func adaptToVariousPlatforms(c *Config) {
 			if last := fields[len(fields)-1]; last != "." && !strings.HasPrefix(last, "-") {
 				c.Build.FullBin += extName
 			}
-		}
-
-		// bin=/tmp/main  cmd=go build -o ./tmp/main.exe main.go
-		if !strings.Contains(c.Build.Cmd, c.Build.Bin) && strings.Contains(c.Build.Cmd, originBin) {
-			c.Build.Cmd = strings.Replace(c.Build.Cmd, originBin, c.Build.Bin, 1)
 		}
 	}
 }
@@ -401,12 +392,8 @@ func fileChecksum(filename string) (checksum string, err error) {
 		return "", errEmptyFile
 	}
 
-	h := sha256.New()
-	if _, err := h.Write(contents); err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(h.Sum(nil)), nil
+	sum := sha256.Sum256(contents)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // settledFileChecksum is fileChecksum for live change events, where the write

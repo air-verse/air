@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1344,6 +1345,20 @@ func TestProxyListenFailure(t *testing.T) {
 	require.True(t, exit.called)
 }
 
+func TestProxyServeFailure(t *testing.T) {
+	proxy := NewProxy(&cfgProxy{})
+	// Serve refuses an HTTP/2 config without the cipher suite HTTP/2 requires.
+	proxy.server.TLSConfig = &tls.Config{
+		NextProtos:   []string{"h2"},
+		CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384},
+	}
+	listening := false
+	exit := &testExiter{t: t, expectCode: 1}
+	proxy.run(func(net.Addr) { listening = true }, exit)
+	assert.True(t, listening)
+	require.True(t, exit.called)
+}
+
 func TestProxyRejectsIncompleteRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("incomplete request reached the app")
@@ -1465,6 +1480,11 @@ func TestProxyResponseWriteFailure(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), "upstream")
 		})
 	}
+}
+
+func TestDetectContentEncodingBlankHeader(t *testing.T) {
+	header := http.Header{"Content-Encoding": {""}}
+	assert.Equal(t, encodingNone, detectContentEncoding(header))
 }
 
 func TestDetectContentEncodingMultipleHeaderValues(t *testing.T) {
