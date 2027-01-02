@@ -140,3 +140,29 @@ func TestDefaultAndFallbackLoggersRespectLogConfig(t *testing.T) {
 		assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] fallback timed\n$`, stderrOut)
 	})
 }
+
+func TestGetColorCaseAndWhitespaceInsensitive(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, color.FgRed, getColor("RED"))
+	assert.Equal(t, color.FgYellow, getColor("Yellow"))
+	assert.Equal(t, color.FgCyan, getColor("  cyan  "))
+	assert.Equal(t, color.FgWhite, getColor("  not-a-color  "))
+}
+
+func TestNewLogFuncRawColorCaseAndWhitespaceInsensitive(t *testing.T) {
+	// Not parallel: swaps package-level color.Error and os.Stderr.
+	for _, rawName := range []string{"RAW", "  raw  ", "Raw"} {
+		t.Run(rawName, func(t *testing.T) {
+			buf := captureColorOutput(t)
+			logFn := newLogFunc(rawName, cfgLog{})
+
+			stderrOut := captureStderrOutput(t, func() {
+				logFn("raw message")
+			})
+
+			assert.Empty(t, buf.String(), "raw color %q should bypass color.Error", rawName)
+			assert.Equal(t, "raw message\n", stderrOut)
+		})
+	}
+}

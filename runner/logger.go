@@ -50,6 +50,8 @@ func newLogger(cfg *Config) *logger {
 }
 
 func newLogFunc(colorname string, cfg cfgLog) logFunc {
+	isRaw := strings.EqualFold(strings.TrimSpace(colorname), rawColor)
+	attr := getColor(colorname)
 	return func(msg string, v ...interface{}) {
 		// There are some escape sequences to format color in terminal, so cannot
 		// just trim new line from right.
@@ -67,16 +69,16 @@ func newLogFunc(colorname string, cfg cfgLog) logFunc {
 			t := time.Now().Format("15:04:05")
 			msg = fmt.Sprintf("[%s] %s", t, msg)
 		}
-		if colorname == rawColor {
+		if isRaw {
 			fmt.Fprintf(os.Stderr, msg, v...)
 		} else {
-			color.New(getColor(colorname)).Fprintf(color.Error, msg, v...)
+			color.New(attr).Fprintf(color.Error, msg, v...)
 		}
 	}
 }
 
 func getColor(name string) color.Attribute {
-	if v, ok := colorMap[name]; ok {
+	if v, ok := colorMap[strings.ToLower(strings.TrimSpace(name))]; ok {
 		return v
 	}
 	return color.FgWhite
