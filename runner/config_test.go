@@ -1440,3 +1440,46 @@ func TestInitConfigKeepsRerunDelay(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerCommandBin(t *testing.T) {
+	if runtime.GOOS == PlatformWindows {
+		t.Skip("uses Unix paths")
+	}
+
+	dir := filepath.Join(t.TempDir(), "my project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binPath := filepath.Join(dir, "main")
+	if err := os.WriteFile(binPath, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("AIR_TEST_DIR", strings.TrimPrefix(filepath.Dir(dir), "/"))
+
+	tests := []struct {
+		name    string
+		bin     string
+		fullBin string
+		want    string
+	}{
+		{name: "bin with spaces", bin: binPath, want: `"` + binPath + `"`},
+		{name: "full_bin naming a file with spaces", fullBin: binPath, want: `"` + binPath + `"`},
+		{name: "full_bin naming a file with a variable and spaces", fullBin: "/$AIR_TEST_DIR/my project/main", want: `"/$AIR_TEST_DIR/my project/main"`},
+		{name: "absolute full_bin command line", fullBin: "/usr/bin/env APP_ENV=dev ./tmp/main", want: "/usr/bin/env APP_ENV=dev ./tmp/main"},
+		{name: "relative full_bin command line", fullBin: "APP_ENV=dev ./tmp/main", want: "APP_ENV=dev ./tmp/main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{}
+			cfg.Build.Bin = tt.bin
+			cfg.Build.FullBin = tt.fullBin
+			if tt.fullBin != "" {
+				cfg.Build.Bin = tt.fullBin
+			}
+			if got := cfg.runnerCommandBin(); got != tt.want {
+				t.Errorf("runnerCommandBin() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
