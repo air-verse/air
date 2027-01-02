@@ -1,6 +1,9 @@
 package runner
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -98,11 +101,61 @@ func TestStreamMessageAsSSE(t *testing.T) {
 	assert.Equal(t, "event: reload\ndata: null\n\n", msg.AsSSE())
 }
 
+type failingMarshaler struct {
+	err error
+}
+
+func (f failingMarshaler) MarshalJSON() ([]byte, error) {
+	return nil, f.err
+}
+
 func TestStringifyMarshalError(t *testing.T) {
 	t.Parallel()
 
 	result := stringify(make(chan int))
 	assert.Contains(t, result, "Failed to marshal message")
+}
+
+func TestStringifyMarshalErrorProducesValidJSONAndSSE(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		val  any
+		want string
+	}{
+		{
+			name: "raw json error with quotes",
+			val:  json.RawMessage(`{"a": "b" "c"}`),
+			want: `invalid character '"'`,
+		},
+		{
+			name: "custom error with quotes backslashes and newlines",
+			val:  failingMarshaler{err: errors.New("bad \"quote\" \\\nsecond line")},
+			want: "bad \"quote\" \\\nsecond line",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := stringify(tt.val)
+			require.True(t, json.Valid([]byte(result)), "expected valid JSON, got %q", result)
+
+			var payload struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(result), &payload))
+			assert.Contains(t, payload.Error, "Failed to marshal message: ")
+			assert.Contains(t, payload.Error, tt.want)
+
+			sse := StreamMessage{Type: StreamMessageBuildFailed, Data: tt.val}.AsSSE()
+			require.True(t, strings.HasSuffix(sse, "\n\n"))
+			lines := strings.Split(strings.TrimSuffix(sse, "\n\n"), "\n")
+			assert.Len(t, lines, 2, "SSE payload must stay on a single data line")
+		})
+	}
 }
 
 func TestProxyStreamRemoveUnknownSubscriber(t *testing.T) {

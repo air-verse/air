@@ -2,7 +2,6 @@ package runner
 
 import (
 	"encoding/json"
-	"fmt"
 	"sync"
 	"sync/atomic"
 )
@@ -112,7 +111,13 @@ func (m StreamMessage) AsSSE() string {
 func stringify(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Sprintf("{\"error\":\"Failed to marshal message: %s\"}", err)
+		// Marshaling a struct with a single string field cannot fail.
+		b, _ = json.Marshal(struct {
+			Error string `json:"error"`
+		}{
+			Error: "Failed to marshal message: " + err.Error(),
+		})
+		return string(b)
 	}
 	return string(b)
 }
