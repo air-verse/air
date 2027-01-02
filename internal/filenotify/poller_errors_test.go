@@ -1,6 +1,8 @@
 package filenotify
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -346,4 +348,37 @@ func TestPollerNormalizesWatchPaths(t *testing.T) {
 			t.Fatal("missing remove event")
 		}
 	})
+}
+
+func TestPollerIsNotExistUnwrapsErrorChains(t *testing.T) {
+	_, statErr := os.Stat(filepath.Join(t.TempDir(), "does-not-exist"))
+	require.Error(t, statErr)
+
+	require.False(t, isNotExist(nil))
+	require.False(t, isNotExist(os.ErrPermission))
+	require.True(t, isNotExist(os.ErrNotExist))
+	require.True(t, isNotExist(statErr))
+	require.True(t, isNotExist(fmt.Errorf("layer1: %w", os.ErrNotExist)))
+	require.True(t, isNotExist(fmt.Errorf("outer: %w", fmt.Errorf("inner: %w", statErr))))
+	require.True(t, isNotExist(errors.Join(errors.New("context"), os.ErrNotExist)))
+}
+
+func TestPollerCheckForChangesWrappedNotExistReadDirError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	item, err := newItemToWatch(dir)
+	require.NoError(t, err)
+
+	origReadDir := readDir
+	t.Cleanup(func() { readDir = origReadDir })
+	readDir = func(string) ([]os.FileInfo, error) {
+		return nil, fmt.Errorf("read dir: %w", fmt.Errorf("open: %w", os.ErrNotExist))
+	}
+
+	evs, err := item.checkForChanges()
+	require.NoError(t, err)
+	require.Nil(t, item.right.FileInfo)
+	require.Empty(t, item.right.entries)
+	require.Equal(t, []fsnotify.Event{{Op: fsnotify.Remove, Name: dir}}, evs)
 }
