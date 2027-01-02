@@ -937,3 +937,30 @@ func (w notifyAddWatcher) Add(name string) error {
 	w.added <- name
 	return nil
 }
+
+func TestQueueFileEventIncludeFileInExcludedRuleDir(t *testing.T) {
+	root := t.TempDir()
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.ExcludeDir = []string{"web"}
+	cfg.Build.IncludeFile = []string{"web/layout.html"}
+	cfg.Build.IncludeExt = []string{"html", "js"}
+	cfg.Build.Rules = []cfgRule{{Cmd: "unused", IncludeDir: []string{"web"}, IncludeExt: []string{"js"}}}
+	require.NoError(t, cfg.Build.normalizeRules(root))
+
+	e := &Engine{
+		config:       &cfg,
+		logger:       newLogger(&cfg),
+		eventCh:      make(chan buildEvent, 2),
+		exitCh:       make(chan bool),
+		ruleEventChs: []chan string{make(chan string, 1)},
+	}
+
+	e.queueFileEvent(filepath.Join(root, "web", "other.html"), false, false)
+	require.Empty(t, e.eventCh)
+
+	file := filepath.Join(root, "web", "layout.html")
+	e.queueFileEvent(file, false, false)
+	require.Len(t, e.eventCh, 1)
+	require.Equal(t, file, (<-e.eventCh).filename)
+}

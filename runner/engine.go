@@ -544,10 +544,13 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 		if included, _ := e.checkIncludeDir(dir); !included && !e.checkIncludeFile(filename) {
 			return
 		}
-		relDir := e.config.rel(dir)
-		for _, excluded := range e.config.Build.ExcludeDir {
-			if isSubPath(excluded, relDir) {
-				return
+		// include_file opts a file back in, even from an excluded directory.
+		if !e.checkIncludeFile(filename) {
+			relDir := e.config.rel(dir)
+			for _, excluded := range e.config.Build.ExcludeDir {
+				if isSubPath(excluded, relDir) {
+					return
+				}
 			}
 		}
 	}
