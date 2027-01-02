@@ -18,7 +18,7 @@ func TestPollInterval(t *testing.T) {
 	assert.Equal(t, 500*time.Millisecond, pollInterval(500))
 	assert.Equal(t, 1250*time.Millisecond, pollInterval(1250))
 
-	maxMs := int64(maxPollIntervalMs)
+	maxMs := maxPollIntervalMs
 	maxInt := math.MaxInt
 	if int64(maxInt) > maxMs {
 		assert.Equal(t, time.Duration(maxMs)*time.Millisecond, pollInterval(int(maxMs)))
@@ -77,7 +77,7 @@ func TestNewWatcher_PollIntervalHasMinimum500ms(t *testing.T) {
 func TestNewWatcher_LargePollIntervalDoesNotOverflow(t *testing.T) {
 	t.Parallel()
 
-	maxMs := int64(math.MaxInt64 / time.Millisecond)
+	maxMs := maxPollIntervalMs
 	maxInt := math.MaxInt
 	if int64(maxInt) <= maxMs {
 		t.Skip("int cannot overflow time.Duration milliseconds on 32-bit platforms")
