@@ -196,3 +196,28 @@ func TestProxyStreamSlowSubscriberDoesNotBlockBroadcast(t *testing.T) {
 	slowMsg := <-slow.msgCh
 	require.Equal(t, StreamMessageReload, slowMsg.Type)
 }
+
+func TestProxyStreamStopDoesNotReuseSubscriberIDs(t *testing.T) {
+	t.Parallel()
+
+	stream := NewProxyStream()
+	oldSub := stream.AddSubscriber()
+	stream.Stop()
+
+	// A subscriber added after Stop must not reuse oldSub's ID, or a late
+	// RemoveSubscriber(oldSub.id) from before Stop would close and remove it.
+	newSub := stream.AddSubscriber()
+	t.Cleanup(stream.Stop)
+	require.NotEqual(t, oldSub.id, newSub.id)
+
+	stream.RemoveSubscriber(oldSub.id)
+
+	stream.Reload()
+	select {
+	case msg, ok := <-newSub.msgCh:
+		require.True(t, ok, "new subscriber channel was closed by stale RemoveSubscriber")
+		require.Equal(t, StreamMessageReload, msg.Type)
+	case <-time.After(time.Second):
+		require.FailNow(t, "new subscriber did not receive reload")
+	}
+}
