@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -67,6 +66,40 @@ func TestWatchNewDirRoutesDiscoveredFiles(t *testing.T) {
 	}
 	require.Empty(t, e.eventCh)
 	require.Empty(t, e.ruleEventChs[0])
+}
+
+// A new directory can get more files and directories right before it is watched.
+// No event reports them, so the walk has to find them after it has added the watch.
+func TestWatchNewDirFindsWhatIsAddedBeforeTheWatch(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	sub := filepath.Join(dir, "sub")
+	path := filepath.Join(sub, "late.go")
+
+	cfg := defaultConfig()
+	cfg.Root = filepath.Dir(dir)
+	cfg.Build.IncludeExt = []string{"go"}
+
+	w := &recordingTestWatcher{onAdd: func(name string) {
+		if name == dir {
+			writeFile(t, path, "package late\n")
+		}
+	}}
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{
+			config:        &cfg,
+			logger:        newLogger(&cfg),
+			watcher:       w,
+			eventCh:       make(chan buildEvent, 1),
+			watcherStopCh: make(chan bool),
+		}
+		defer close(e.watcherStopCh)
+		e.watchNewDir(fsnotify.Event{Name: dir, Op: fsnotify.Create})
+		synctest.Wait()
+		require.Equal(t, []string{dir, sub}, w.added)
+		require.Len(t, e.eventCh, 1)
+		require.Equal(t, buildEvent{filename: path, discovered: true}, <-e.eventCh)
+	})
 }
 
 // A directory that is moved away only reports its own name, and so does a deleted one when
@@ -338,7 +371,7 @@ func TestWatchNewDirStaleRemoveKeepsPollingWatch(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external, &sync.Map{}))
+	require.NoError(t, e.watchPath(external, &watchSet{}))
 
 	// The directory exists again by the time the Remove event is handled.
 	e.watchNewDir(fsnotify.Event{Name: external, Op: fsnotify.Remove})
@@ -376,7 +409,7 @@ func TestWatchTreeContinuesPastAlreadyWatchedDir(t *testing.T) {
 		close(e.watcherStopCh)
 		require.NoError(t, e.watcher.Close())
 	})
-	require.NoError(t, e.watchPath(external, &sync.Map{}))
+	require.NoError(t, e.watchPath(external, &watchSet{}))
 
 	// nested/ appears while the directory is away; the restored tree is then
 	// walked again on the next Create event.
@@ -433,6 +466,7 @@ func (w *uniqueAddTestWatcher) Close() error {
 // events.
 type recordingTestWatcher struct {
 	added []string
+	onAdd func(name string)
 }
 
 func (w *recordingTestWatcher) Events() <-chan fsnotify.Event {
@@ -445,6 +479,9 @@ func (w *recordingTestWatcher) Errors() <-chan error {
 
 func (w *recordingTestWatcher) Add(name string) error {
 	w.added = append(w.added, name)
+	if w.onAdd != nil {
+		w.onAdd(name)
+	}
 	return nil
 }
 
@@ -507,7 +544,7 @@ func startClosingTestWatcher(t *testing.T) (*Engine, *closingTestWatcher) {
 	}
 
 	t.Cleanup(func() { close(e.watcherStopCh) })
-	require.NoError(t, e.watchPath(cfg.Root, &sync.Map{}))
+	require.NoError(t, e.watchPath(cfg.Root, &watchSet{}))
 	return e, w
 }
 

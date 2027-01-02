@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -637,7 +636,7 @@ func TestEngineChecksumScanFailureIsLogged(t *testing.T) {
 		defer close(e.watcherStopCh)
 		logs := captureEngineLog(e, "watcher")
 		// The directory disappears between being watched and being scanned.
-		require.NoError(t, e.watchPath(filepath.Join(cfg.Root, "gone"), &sync.Map{}))
+		require.NoError(t, e.watchPath(filepath.Join(cfg.Root, "gone"), &watchSet{}))
 		synctest.Wait()
 		assert.Contains(t, logs.String(), "error building checksum cache")
 	})
@@ -654,7 +653,7 @@ func TestEngineChecksumScanSkipsSymlinkedFile(t *testing.T) {
 	}
 	regular := filepath.Join(e.config.Root, "main.go")
 	writeFile(t, regular, "package main\n")
-	registered := &sync.Map{}
+	registered := &watchSet{}
 
 	require.NoError(t, e.cacheFileChecksums(e.config.Root, registered))
 

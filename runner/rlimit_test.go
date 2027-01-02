@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -73,11 +72,11 @@ func TestCacheFileChecksumsFDLimit(t *testing.T) {
 	writeFile(t, path, "package main\n")
 
 	withRlimit(t, syscall.RLIMIT_NOFILE, 0, func() {
-		require.NoError(t, e.cacheFileChecksums(e.config.Root, &sync.Map{}))
+		require.NoError(t, e.cacheFileChecksums(e.config.Root, &watchSet{}))
 	})
 	assert.NotContains(t, e.fileChecksums.m, path)
 
-	require.NoError(t, e.cacheFileChecksums(e.config.Root, &sync.Map{}))
+	require.NoError(t, e.cacheFileChecksums(e.config.Root, &watchSet{}))
 	assert.Contains(t, e.fileChecksums.m, path)
 }
 
