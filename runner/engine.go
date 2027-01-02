@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -174,7 +175,7 @@ func (e *Engine) watchConfiguredDirs() error {
 
 	seen := make(map[string]struct{}, len(targets))
 	// Startup walks and their concurrent checksum scans share one set of watches.
-	registered := &sync.Map{}
+	registered := &watchSet{}
 	for _, target := range targets {
 		if target.path == "" {
 			continue
@@ -232,21 +233,31 @@ func (e *Engine) watching(root string) error {
 	return e.watchTree(root, nil)
 }
 
-func (e *Engine) watchTree(root string, onFile func(string)) error {
-	return e.watchTreeUnique(root, onFile, &sync.Map{})
+// watchSet holds the paths that the walks sharing it have claimed.
+type watchSet struct {
+	sync.Map
+	// skipCache is set once air is running. The files found then may have an event that
+	// is still to be handled, and caching them first would make it look like nothing changed.
+	skipCache bool
 }
 
-func (e *Engine) watchTreeUnique(root string, onFile func(string), registered *sync.Map) error {
-	return filepath.Walk(root, func(path string, info os.FileInfo, _ error) error {
+func (e *Engine) watchTree(root string, onFile func(string)) error {
+	return e.watchTreeUnique(root, onFile, &watchSet{skipCache: true})
+}
+
+func (e *Engine) watchTreeUnique(root string, onFile func(string), registered *watchSet) error {
+	// WalkDir lists a directory after the callback has watched it. Walk lists it first, and
+	// would miss what is added to a new directory in between.
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, _ error) error {
 		// NOTE: path is absolute
-		if info != nil && !info.IsDir() {
+		if entry != nil && !entry.IsDir() {
 			explicit := e.checkIncludeFile(path)
 			if explicit {
 				if err := e.watchPath(path, registered); err != nil {
 					return err
 				}
 			}
-			if onFile != nil && info.Mode().IsRegular() {
+			if onFile != nil && entry.Type().IsRegular() {
 				parent := filepath.Dir(path)
 				inDir, _ := e.checkIncludeDir(parent)
 				if explicit || inDir || e.inRuleDir(parent) {
@@ -293,7 +304,7 @@ func (e *Engine) watchTreeUnique(root string, onFile func(string), registered *s
 }
 
 // cacheFileChecksums calculates and stores checksums for each non-excluded file it finds from root.
-func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
+func (e *Engine) cacheFileChecksums(root string, registered *watchSet) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			if info == nil {
@@ -346,7 +357,9 @@ func (e *Engine) cacheFileChecksums(root string, registered *sync.Map) error {
 		}
 
 		// update the checksum cache for the current file
-		e.primeChecksum(path)
+		if !registered.skipCache {
+			e.primeChecksum(path)
+		}
 
 		return nil
 	})
@@ -369,7 +382,7 @@ func (e *Engine) rewatchFile(name string) {
 
 }
 
-func (e *Engine) watchPath(path string, registered *sync.Map) error {
+func (e *Engine) watchPath(path string, registered *watchSet) error {
 	// A symlink can lead a checksum scan back to its starting directory.
 	// Claim the path before starting another scan, even if the watcher accepts duplicates.
 	if _, loaded := registered.LoadOrStore(path, struct{}{}); loaded {

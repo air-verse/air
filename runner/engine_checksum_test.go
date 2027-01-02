@@ -3,9 +3,10 @@ package runner
 import (
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
+	"testing/synctest"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestEngineCacheFileChecksums(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &watchSet{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -80,7 +81,7 @@ func TestEngineCacheFileChecksumsHiddenRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &watchSet{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -120,7 +121,7 @@ func TestEngineCacheFileChecksumsPastExcludedSymlinks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+	require.NoError(t, engine.cacheFileChecksums(cfg.Root, &watchSet{}))
 
 	cached := func(rel string) bool {
 		path := filepath.Join(cfg.Root, rel)
@@ -157,7 +158,7 @@ func TestEngineCacheFileChecksumsPastBrokenSymlinks(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = engine.watcher.Close() })
 
-			require.NoError(t, engine.cacheFileChecksums(cfg.Root, &sync.Map{}))
+			require.NoError(t, engine.cacheFileChecksums(cfg.Root, &watchSet{}))
 			assert.False(t, engine.isModified(filepath.Join(cfg.Root, "main.go")), "file after a broken symlink should be cached")
 		})
 	}
@@ -174,7 +175,7 @@ func TestEngineCacheFileChecksumsMissingRoot(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.watcher.Close() })
 
-	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist"), &sync.Map{}))
+	assert.Error(t, engine.cacheFileChecksums(filepath.Join(tmpDir, "does-not-exist"), &watchSet{}))
 }
 
 func TestEnginePrimeChecksumIgnoresUnreadableFile(t *testing.T) {
@@ -268,4 +269,34 @@ func TestEngineFlushEventsStoresChecksums(t *testing.T) {
 
 	writeFile(t, path, "package main\n")
 	assert.True(t, engine.isModified(path), "reverting a flushed change must count as a change")
+}
+
+// A file can be written to a new nested folder after the walk has listed the folder.
+// Only its Create event reports it then, and caching it first would hide the change.
+func TestNewDirFilesAreNotCachedBeforeTheirEvent(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	cfg.Build.IncludeExt = []string{"go"}
+	cfg.Build.ExcludeUnchanged = true
+	require.NoError(t, cfg.preprocess(nil))
+
+	dir := filepath.Join(cfg.Root, "new")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "late.go")
+	writeFile(t, path, "package late\n")
+
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{
+			config:        &cfg,
+			logger:        newLogger(&cfg),
+			watcher:       discoveryTestWatcher{},
+			eventCh:       make(chan buildEvent, 5),
+			watcherStopCh: make(chan bool),
+			fileChecksums: &checksumMap{m: make(map[string]string)},
+		}
+		defer close(e.watcherStopCh)
+		e.watchNewDir(fsnotify.Event{Name: dir, Op: fsnotify.Create})
+		synctest.Wait()
+		assert.True(t, e.isModified(path), "the event of a new file must count as a change")
+	})
 }
