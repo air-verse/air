@@ -346,6 +346,159 @@ func TestWatchConfiguredDirsSkipsDirsAlreadyWatched(t *testing.T) {
 	}
 }
 
+// Switching git branches can delete a configured directory and create it again later. No event
+// reports the new one when its parent is not watched.
+func TestConfiguredDirIsWatchedAgainAfterItReturns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		configure func(t *testing.T, cfg *Config) (dir string)
+	}{
+		{"include_dir", func(_ *testing.T, cfg *Config) string {
+			cfg.Build.IncludeDir = []string{"pkg"}
+			return filepath.Join(cfg.Root, "pkg")
+		}},
+		{"include_dir when polling", func(_ *testing.T, cfg *Config) string {
+			cfg.Build.Poll = true
+			cfg.Build.IncludeDir = []string{"pkg"}
+			return filepath.Join(cfg.Root, "pkg")
+		}},
+		{"include_dir outside root", func(t *testing.T, cfg *Config) string {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			dir := filepath.Join(base, "pkg")
+			cfg.Build.IncludeDir = []string{dir}
+			return dir
+		}},
+		{"rule include_dir", func(t *testing.T, cfg *Config) string {
+			cfg.Build.IncludeDir = []string{"cmd"}
+			cfg.Build.Rules = []cfgRule{{Cmd: "unused", IncludeDir: []string{"pkg"}}}
+			require.NoError(t, cfg.Build.normalizeRules(cfg.Root))
+			return filepath.Join(cfg.Root, "pkg")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			cfg := defaultConfig()
+			cfg.Root = root
+			cfg.Build.IncludeExt = []string{"go"}
+			dir := tc.configure(t, &cfg)
+			cfg.Build.normalizeIncludeDirs(root)
+			file := filepath.Join(dir, "sub", "a.go")
+			writeFile(t, file, "package sub\n")
+
+			w, err := newWatcher(&cfg)
+			require.NoError(t, err)
+			e := &Engine{
+				config:        &cfg,
+				logger:        newLogger(&cfg),
+				watcher:       w,
+				eventCh:       make(chan buildEvent, 50),
+				ruleEventChs:  []chan string{make(chan string, 50)},
+				watcherStopCh: make(chan bool),
+				exitCh:        make(chan bool),
+			}
+			t.Cleanup(func() {
+				close(e.exitCh)
+				close(e.watcherStopCh)
+				require.NoError(t, e.watcher.Close())
+			})
+			require.NoError(t, e.watchConfiguredDirs())
+
+			requireQueued := func(what string) {
+				t.Helper()
+				timeout := time.After(5 * time.Second)
+				for {
+					select {
+					case event := <-e.eventCh:
+						if event.filename == file {
+							return
+						}
+					case path := <-e.ruleEventChs[0]:
+						if path == file {
+							return
+						}
+					case <-timeout:
+						t.Fatalf("%s was not queued", what)
+					}
+				}
+			}
+			settle := func() {
+				time.Sleep(50 * time.Millisecond)
+				for len(e.eventCh) > 0 {
+					<-e.eventCh
+				}
+				for len(e.ruleEventChs[0]) > 0 {
+					<-e.ruleEventChs[0]
+				}
+			}
+
+			// The second round shows that the new watch handles this too.
+			for range 2 {
+				require.NoError(t, os.RemoveAll(dir))
+				requireQueued("the deleted file")
+				settle()
+				writeFile(t, file, "package sub\n")
+				requireQueued("the file that is back")
+				settle()
+				writeFile(t, file, "package sub\n\nvar X = 1\n")
+				requireQueued("an edit")
+				settle()
+			}
+		})
+	}
+}
+
+// The directory can be back before its Remove event is handled.
+func TestWatchNewDirStaleRemoveOfRecreatedDir(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "pkg")
+	file := filepath.Join(dir, "a.go")
+	writeFile(t, file, "package pkg\n")
+
+	cfg := defaultConfig()
+	cfg.Root = root
+	cfg.Build.IncludeExt = []string{"go"}
+	cfg.Build.IncludeDir = []string{"pkg"}
+	cfg.Build.normalizeIncludeDirs(root)
+
+	w := &recordingTestWatcher{}
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{
+			config:        &cfg,
+			logger:        newLogger(&cfg),
+			watcher:       w,
+			eventCh:       make(chan buildEvent, 1),
+			watcherStopCh: make(chan bool),
+		}
+		defer close(e.watcherStopCh)
+		e.watchNewDir(fsnotify.Event{Name: dir, Op: fsnotify.Remove})
+		synctest.Wait()
+		require.Equal(t, []string{dir}, w.added)
+		require.Len(t, e.eventCh, 1)
+		require.Equal(t, buildEvent{filename: file, discovered: true}, <-e.eventCh)
+	})
+}
+
+// synctest fails if anything still waits for the directory after air has exited.
+func TestExitWhileConfiguredDirIsGone(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Root = t.TempDir()
+	cfg.Build.IncludeDir = []string{"pkg"}
+	cfg.Build.normalizeIncludeDirs(cfg.Root)
+	dir := filepath.Join(cfg.Root, "pkg")
+
+	synctest.Test(t, func(_ *testing.T) {
+		e := &Engine{config: &cfg, logger: newLogger(&cfg), exitCh: make(chan bool)}
+		e.watchedPaths.Store(dir, struct{}{})
+		e.queueFilesOfGoneDir(dir)
+		time.Sleep(time.Minute)
+		close(e.exitCh)
+	})
+}
+
 // An external include_dir renamed away and restored before its Remove event
 // is handled must stay watched: its parent is not watched, so no Create event
 // would re-add it, and later edits would never trigger a rebuild.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -474,6 +475,9 @@ func (e *Engine) queueFilesOfGoneDir(path string) {
 	if _, ok := e.watchedPaths.LoadAndDelete(path); !ok {
 		return
 	}
+	if e.returnsUnnoticed(path) {
+		go e.rewatchDirOnReturn(path)
+	}
 	prefix := path + string(filepath.Separator)
 	e.knownFiles.Range(func(key, _ any) bool {
 		if file, ok := key.(string); ok && strings.HasPrefix(file, prefix) {
@@ -482,6 +486,38 @@ func (e *Engine) queueFilesOfGoneDir(path string) {
 		}
 		return true
 	})
+}
+
+// returnsUnnoticed reports whether dir is a configured directory whose parent is not watched.
+// No event tells when such a directory is created again, e.g. by switching git branches. Polling
+// notices that by itself.
+func (e *Engine) returnsUnnoticed(dir string) bool {
+	build := &e.config.Build
+	if build.Poll {
+		return false
+	}
+	if !slices.Contains(build.includeDirAbs, dir) && !slices.Contains(build.extraIncludeDirs, dir) && !e.isRuleDir(dir) {
+		return false
+	}
+	_, ok := e.watchedPaths.Load(filepath.Dir(dir))
+	return !ok
+}
+
+// dirReturnInterval is how often to check whether a directory that is gone exists again.
+const dirReturnInterval = 500 * time.Millisecond
+
+// rewatchDirOnReturn waits until dir exists again, then watches it and queues its files.
+func (e *Engine) rewatchDirOnReturn(dir string) {
+	ticker := time.NewTicker(dirReturnInterval)
+	defer ticker.Stop()
+	for !isDir(dir) {
+		select {
+		case <-e.exitCh:
+			return
+		case <-ticker.C:
+		}
+	}
+	e.watchDir(dir, true)
 }
 
 func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
@@ -548,6 +584,10 @@ func (e *Engine) watchNewDir(ev fsnotify.Event) {
 		// external include_dir's parent is not watched and no Create event
 		// would re-add it, leaving later edits unnoticed.
 		if isDir(dir) {
+			// A directory that was deleted and created again has lost its watch.
+			if e.returnsUnnoticed(dir) {
+				go e.watchDir(dir, true)
+			}
 			return
 		}
 		if err := e.watcher.Remove(dir); err != nil {
@@ -555,15 +595,18 @@ func (e *Engine) watchNewDir(ev fsnotify.Event) {
 		}
 		return
 	}
-	go func() {
-		var onFile func(string)
-		if ev.Has(fsnotify.Create) {
-			onFile = func(path string) { e.queueFileEvent(path, false, true) }
-		}
-		if err := e.watchTree(dir, onFile); err != nil {
-			e.watcherLog("failed to watching %s, error: %s", dir, err.Error())
-		}
-	}()
+	go e.watchDir(dir, ev.Has(fsnotify.Create))
+}
+
+// watchDir watches dir and the directories in it, and queues their files if queueFiles is set.
+func (e *Engine) watchDir(dir string, queueFiles bool) {
+	var onFile func(string)
+	if queueFiles {
+		onFile = func(path string) { e.queueFileEvent(path, false, true) }
+	}
+	if err := e.watchTree(dir, onFile); err != nil {
+		e.watcherLog("failed to watching %s, error: %s", dir, err.Error())
+	}
 }
 
 // primeChecksum records a file's current checksum without waiting for any
