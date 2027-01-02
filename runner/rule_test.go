@@ -222,6 +222,7 @@ func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {
 	cfg.Root = root
 	cfg.Build.IncludeExt = []string{"html", "js"}
 	cfg.Build.ExcludeDir = []string{"web"}
+	cfg.Build.IncludeFile = []string{filepath.Join("web", "layout.html")}
 	cfg.Build.Rules = []cfgRule{{
 		Cmd:        "unused",
 		IncludeDir: []string{"web", "website"},
@@ -246,10 +247,11 @@ func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {
 	require.Empty(t, e.eventCh)
 	require.Empty(t, e.ruleEventChs[0])
 
-	page := filepath.Join(root, "website", "index.html")
-	e.queueFileEvent(page, false, false)
-	require.Len(t, e.eventCh, 1)
-	require.Equal(t, page, (<-e.eventCh).filename)
+	for _, page := range []string{filepath.Join(root, "website", "index.html"), filepath.Join(root, "web", "layout.html")} {
+		e.queueFileEvent(page, false, false)
+		require.Len(t, e.eventCh, 1)
+		require.Equal(t, page, (<-e.eventCh).filename)
+	}
 }
 
 func TestRuleWatchRespectsBuildIncludeDir(t *testing.T) {
