@@ -1138,6 +1138,24 @@ func TestProxy_proxyHandler_XForwardedFor(t *testing.T) {
 	}
 }
 
+func TestProxy_proxyHandler_KeepsHost(t *testing.T) {
+	// Without Sec-Fetch-Site, this compares Origin with Host.
+	app := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Host)
+	}))
+	srv := httptest.NewServer(app)
+	defer srv.Close()
+	proxy := NewProxy(&cfgProxy{Enabled: true, ProxyPort: 8090, AppPort: getServerPort(t, srv)})
+
+	req := httptest.NewRequest(http.MethodPost, "http://sub.localhost:8090/form", nil)
+	req.Header.Set("Origin", "http://sub.localhost:8090")
+	rec := httptest.NewRecorder()
+	proxy.proxyHandler(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "sub.localhost:8090", rec.Body.String())
+}
+
 func TestProxy_proxyHandler_StripsHopByHopResponseHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Connection", "X-Custom-Hop")

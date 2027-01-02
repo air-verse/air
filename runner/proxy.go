@@ -199,6 +199,10 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The browser's Origin names the proxy, so Host must too. Apps compare them to
+	// reject cross-site forms, and some pick the site or build URLs from Host.
+	req.Host = r.Host
+
 	// Copy the headers from the original request
 	for name, values := range r.Header {
 		for _, value := range values {
