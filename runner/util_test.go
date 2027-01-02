@@ -1306,6 +1306,13 @@ func TestIsDangerousRootHomeIsSymlink(t *testing.T) {
 	}
 }
 
+func TestEqualPath(t *testing.T) {
+	assert.True(t, equalPath("/home/user", "/home/user", false))
+	assert.False(t, equalPath("/home/User", "/home/user", false))
+	assert.True(t, equalPath(`C:\Users\Alice`, `c:\users\alice`, true))
+	assert.False(t, equalPath(`C:\Users\Alice`, `C:\Users\Bob`, true))
+}
+
 func TestIsDangerousRootCaseInsensitiveHomeWindows(t *testing.T) {
 	if runtime.GOOS != PlatformWindows {
 		t.Skip("case-insensitive home matching is Windows-specific")
