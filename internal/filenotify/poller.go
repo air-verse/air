@@ -49,6 +49,13 @@ type watchHandle struct {
 	exited chan struct{}
 }
 
+func cleanWatchPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	return filepath.Clean(name)
+}
+
 // Add adds a filename to the list of watches
 // once added the file is polled for changes in a separate goroutine
 func (w *filePoller) Add(name string) error {
@@ -59,6 +66,7 @@ func (w *filePoller) Add(name string) error {
 		return errPollerClosed
 	}
 
+	name = cleanWatchPath(name)
 	if _, exists := w.watches[name]; exists {
 		return ErrWatchExists
 	}
@@ -93,6 +101,7 @@ func (w *filePoller) remove(name string) error {
 		return errPollerClosed
 	}
 
+	name = cleanWatchPath(name)
 	handle, exists := w.watches[name]
 	if !exists {
 		return errNoSuchWatch

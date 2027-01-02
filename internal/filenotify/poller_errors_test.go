@@ -298,3 +298,52 @@ func TestPollerAddDuplicateSkipsSnapshot(t *testing.T) {
 	require.NoError(t, w.Remove(dir))
 	require.ErrorIs(t, w.Add(dir), os.ErrNotExist)
 }
+
+func TestPollerNormalizesWatchPaths(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	trailing := dir + string(os.PathSeparator)
+	dotted := dir + string(os.PathSeparator) + "."
+
+	w := NewPollingWatcher(time.Hour)
+	defer w.Close()
+
+	// Uncleaned paths must deduplicate against the cleaned path and be
+	// removable via either spelling, matching fsnotify's filepath.Clean behavior.
+	require.NoError(t, w.Add(trailing))
+	require.ErrorIs(t, w.Add(dir), ErrWatchExists)
+	require.ErrorIs(t, w.Add(dotted), ErrWatchExists)
+	require.NoError(t, w.Remove(dir))
+
+	// Removing with an uncleaned spelling must also stop the cleaned watch.
+	require.NoError(t, w.Add(dir))
+	require.NoError(t, w.Remove(dotted))
+	require.ErrorIs(t, w.Remove(dir), errNoSuchWatch)
+
+	// An empty path must never be cleaned to ".", which would watch or remove CWD.
+	require.ErrorIs(t, w.Add(""), os.ErrNotExist)
+	require.NoError(t, w.Add("."))
+	require.ErrorIs(t, w.Remove(""), errNoSuchWatch)
+	require.NoError(t, w.Remove("."))
+
+	// Events for a path added with an uncleaned spelling must report the cleaned path.
+	synctest.Test(t, func(t *testing.T) {
+		watched := filepath.Join(t.TempDir(), "watched")
+		require.NoError(t, os.Mkdir(watched, 0o700))
+
+		pw := NewPollingWatcher(time.Second)
+		defer pw.Close()
+		require.NoError(t, pw.Add(watched+string(os.PathSeparator)))
+		require.NoError(t, os.RemoveAll(watched))
+
+		select {
+		case ev := <-pw.Events():
+			require.Equal(t, fsnotify.Event{Name: watched, Op: fsnotify.Remove}, ev)
+		case err := <-pw.Errors():
+			t.Fatalf("unexpected error: %v", err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing remove event")
+		}
+	})
+}
