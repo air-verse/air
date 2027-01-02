@@ -35,6 +35,28 @@ func (v *appendableValue) Set(s string) error {
 	return nil
 }
 
+// optionalStringValue is a flag.Value for pointer-to-string config fields whose
+// unset default is nil rather than "". Returning "" before Set keeps `air -h`
+// from displaying `(default "<nil>")`, while preserving the sentinel in *p so
+// direct *info.Value = "" assignments still register as changed.
+type optionalStringValue struct {
+	p   *string
+	set bool
+}
+
+func (v *optionalStringValue) String() string {
+	if v == nil || v.p == nil || !v.set {
+		return ""
+	}
+	return *v.p
+}
+
+func (v *optionalStringValue) Set(s string) error {
+	*v.p = s
+	v.set = true
+	return nil
+}
+
 // ParseConfigFlag parse toml information for flag
 func ParseConfigFlag(f *flag.FlagSet) map[string]TomlInfo {
 	c := defaultConfig()
@@ -46,6 +68,11 @@ func ParseConfigFlag(f *flag.FlagSet) map[string]TomlInfo {
 		if v.field.Type.Kind() == reflect.Slice {
 			*v.Value = v.fieldValue
 			f.Var(&appendableValue{p: v.Value}, k, v.usage)
+			continue
+		}
+		if v.field.Type.Kind() == reflect.Ptr && v.fieldValue == "<nil>" {
+			*v.Value = v.fieldValue
+			f.Var(&optionalStringValue{p: v.Value}, k, v.usage)
 			continue
 		}
 		f.StringVar(v.Value, k, v.fieldValue, v.usage)

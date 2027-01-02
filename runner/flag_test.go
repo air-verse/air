@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"flag"
 	"log"
 	"path/filepath"
@@ -94,6 +95,53 @@ func TestFlagSkipsPlatformOverrides(t *testing.T) {
 	for key := range cmdArgs {
 		assert.NotContains(t, key, ",")
 	}
+}
+
+func TestFlagPointerDefaultIsEmpty(t *testing.T) {
+	fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+	var help bytes.Buffer
+	fs.SetOutput(&help)
+	cmdArgs := ParseConfigFlag(fs)
+
+	bannerFlag := fs.Lookup("misc.startup_banner")
+	require.NotNil(t, bannerFlag)
+	assert.Empty(t, bannerFlag.DefValue)
+	fs.PrintDefaults()
+	assert.NotContains(t, help.String(), "<nil>")
+
+	// Without passing the flag, StartupBanner must remain unset (nil).
+	dir := t.TempDir()
+	chdir(t, dir)
+	silenceWarnings(t)
+	require.NoError(t, fs.Parse(nil))
+	assert.False(t, cmdArgs["misc.startup_banner"].changed())
+	cfg, err := InitConfig("", cmdArgs)
+	require.NoError(t, err)
+	assert.Nil(t, cfg.Misc.StartupBanner)
+
+	// Explicitly passing an empty string must override it to hide the banner.
+	fsEmpty := flag.NewFlagSet(t.Name()+"-empty", flag.ContinueOnError)
+	cmdArgsEmpty := ParseConfigFlag(fsEmpty)
+	require.NoError(t, fsEmpty.Parse([]string{"--misc.startup_banner", ""}))
+	assert.True(t, cmdArgsEmpty["misc.startup_banner"].changed())
+	cfgEmpty, err := InitConfig("", cmdArgsEmpty)
+	require.NoError(t, err)
+	require.NotNil(t, cfgEmpty.Misc.StartupBanner)
+	assert.Empty(t, *cfgEmpty.Misc.StartupBanner)
+
+	// Passing a custom string sets StartupBanner to that text.
+	fsCustom := flag.NewFlagSet(t.Name()+"-custom", flag.ContinueOnError)
+	cmdArgsCustom := ParseConfigFlag(fsCustom)
+	require.NoError(t, fsCustom.Parse([]string{"--misc.startup_banner", "API watcher"}))
+	assert.Equal(t, "API watcher", fsCustom.Lookup("misc.startup_banner").Value.String())
+	cfgCustom, err := InitConfig("", cmdArgsCustom)
+	require.NoError(t, err)
+	require.NotNil(t, cfgCustom.Misc.StartupBanner)
+	assert.Equal(t, "API watcher", *cfgCustom.Misc.StartupBanner)
+
+	var nilVal *optionalStringValue
+	assert.Empty(t, nilVal.String())
+	assert.Empty(t, (&optionalStringValue{}).String())
 }
 
 func TestConfigRuntimeArgs(t *testing.T) {
