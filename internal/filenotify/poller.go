@@ -367,10 +367,7 @@ func checkChange(fi1, fi2 os.FileInfo) fsnotify.Op {
 }
 
 // isNotExist reports whether err indicates a "file does not exist" condition,
-// unwrapping err first since os.IsNotExist does not consider wrapped errors.
+// checking the full error chain including multi-wrapped and joined errors.
 func isNotExist(err error) bool {
-	if os.IsNotExist(err) {
-		return true
-	}
-	return os.IsNotExist(errors.Unwrap(err))
+	return errors.Is(err, os.ErrNotExist)
 }
