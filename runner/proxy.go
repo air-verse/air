@@ -221,6 +221,8 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	viaHeaderValue := fmt.Sprintf("%s %s", r.Proto, r.Host)
 	req.Header.Set("Via", viaHeaderValue)
 
+	limitAcceptEncoding(req.Header)
+
 	// air will restart the server. it may take a few seconds for it to start back up.
 	// therefore, we retry until the server becomes available or this retry loop exits with an error.
 	timeout := time.Duration(p.config.AppStartTimeout) * time.Millisecond
@@ -356,6 +358,26 @@ func canRetry(method string, err error) bool {
 	default:
 		return false
 	}
+}
+
+// limitAcceptEncoding removes the codings that injectLiveReload cannot decode,
+// such as zstd, so the app answers with one that it can.
+func limitAcceptEncoding(h http.Header) {
+	values := h.Values("Accept-Encoding")
+	if len(values) == 0 {
+		return
+	}
+	var kept []string
+	for _, item := range strings.Split(strings.Join(values, ","), ",") {
+		item = textproto.TrimString(item)
+		coding, _, _ := strings.Cut(item, ";")
+		switch strings.ToLower(textproto.TrimString(coding)) {
+		case "gzip", "x-gzip", "br", "identity":
+			kept = append(kept, item)
+		}
+	}
+	// Without the header, http.Transport would ask for gzip on its own.
+	h.Set("Accept-Encoding", cmp.Or(strings.Join(kept, ", "), "identity"))
 }
 
 // detectContentEncoding determines the content encoding type from HTTP headers.

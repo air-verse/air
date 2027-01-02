@@ -567,6 +567,54 @@ func TestProxy_proxyHandler_HTMLContentDisposition(t *testing.T) {
 	}
 }
 
+// The app picks any coding the request allows, so it must not be offered one
+// that the proxy cannot decode. Otherwise the page gets no live reload script.
+func TestProxy_proxyHandler_AcceptEncoding(t *testing.T) {
+	const page = "<html><body>app</body></html>"
+	tests := []struct {
+		name   string
+		accept []string
+		want   []string
+	}{
+		{name: "browser", accept: []string{"gzip, deflate, br, zstd"}, want: []string{"gzip, br"}},
+		{name: "several lines", accept: []string{"zstd, gzip", "br"}, want: []string{"gzip, br"}},
+		{name: "weights", accept: []string{"zstd;q=1.0, GZIP; q=0.5, br;q=0, identity;q=0.1"}, want: []string{"GZIP; q=0.5, br;q=0, identity;q=0.1"}},
+		{name: "only unsupported", accept: []string{"zstd"}, want: []string{"identity"}},
+		{name: "wildcard", accept: []string{"*"}, want: []string{"identity"}},
+		// http.Transport adds gzip here and decodes the response itself.
+		{name: "no header", want: []string{"gzip"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values("Accept-Encoding")
+				w.Header().Set("Content-Type", "text/html")
+				if strings.Contains(strings.Join(got, ","), "zstd") {
+					w.Header().Set("Content-Encoding", "zstd")
+					_, _ = io.WriteString(w, "compressed")
+					return
+				}
+				_, _ = io.WriteString(w, page)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, value := range tt.accept {
+				req.Header.Add("Accept-Encoding", value)
+			}
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, tt.want, got)
+			assert.Empty(t, rec.Header().Get("Content-Encoding"))
+			assert.Contains(t, rec.Body.String(), ProxyScript)
+		})
+	}
+}
+
 func TestProxy_proxyHandler_BodylessHTML(t *testing.T) {
 	tests := []struct {
 		name          string
