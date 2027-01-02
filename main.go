@@ -56,15 +56,18 @@ type versionInfo struct {
 }
 
 func GetVersionInfo() versionInfo { //revive:disable:unexported-return
-	if len(airVersion) != 0 && len(goVersion) != 0 {
-		return versionInfo{
-			airVersion: airVersion,
-			goVersion:  goVersion,
-		}
+	v := versionInfo{
+		airVersion: airVersion,
+		goVersion:  goVersion,
 	}
-	v := versionInfo{airVersion: "(unknown)", goVersion: runtime.Version()}
-	if info, ok := debug.ReadBuildInfo(); ok {
-		v.airVersion = info.Main.Version
+	if v.goVersion == "" {
+		v.goVersion = runtime.Version()
+	}
+	if v.airVersion == "" {
+		v.airVersion = "(unknown)"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+			v.airVersion = info.Main.Version
+		}
 	}
 	return v
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -79,6 +80,30 @@ func TestVersionStampedByLinker(t *testing.T) {
 	require.Zero(t, res.exitCode)
 	assert.Contains(t, res.stdout, "v9.8.7, built with Go 6.5.4\n")
 	assert.Empty(t, res.stderr)
+}
+
+// Stamping only one of airVersion or goVersion must not discard it.
+func TestVersionPartiallyStampedByLinker(t *testing.T) {
+	t.Parallel()
+	t.Run("airVersion only", func(t *testing.T) {
+		t.Parallel()
+		bin := filepath.Join(t.TempDir(), exe("air"))
+		require.NoError(t, buildAir(bin, "-ldflags", "-X main.airVersion=v9.8.7"))
+		res := runAirBin(t, bin, t.TempDir(), nil, "-v")
+		require.Zero(t, res.exitCode)
+		assert.Contains(t, res.stdout, "v9.8.7, built with Go "+runtime.Version()+"\n")
+		assert.Empty(t, res.stderr)
+	})
+	t.Run("goVersion only", func(t *testing.T) {
+		t.Parallel()
+		bin := filepath.Join(t.TempDir(), exe("air"))
+		require.NoError(t, buildAir(bin, "-ldflags", "-X main.goVersion=6.5.4"))
+		res := runAirBin(t, bin, t.TempDir(), nil, "-v")
+		require.Zero(t, res.exitCode)
+		assert.Contains(t, res.stdout, ", built with Go 6.5.4\n")
+		assert.NotContains(t, res.stdout, "\n, built with Go 6.5.4\n")
+		assert.Empty(t, res.stderr)
+	})
 }
 
 // runMissingRoot runs air on a root that does not exist, so it exits right
