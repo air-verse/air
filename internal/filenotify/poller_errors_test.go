@@ -263,3 +263,38 @@ func TestPollerAddReadDirNonNotExistError(t *testing.T) {
 	defer w.Close()
 	require.ErrorIs(t, w.Add(dir), os.ErrPermission)
 }
+
+func TestPollerAddDuplicateSkipsSnapshot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	origReadDir := readDir
+	t.Cleanup(func() { readDir = origReadDir })
+	readDirCalls := 0
+	readDir = func(name string) ([]os.FileInfo, error) {
+		if name == dir {
+			readDirCalls++
+		}
+		return origReadDir(name)
+	}
+
+	w := NewPollingWatcher(time.Hour)
+	defer w.Close()
+
+	require.NoError(t, w.Add(dir))
+	require.Equal(t, 1, readDirCalls)
+
+	// Re-adding an already-watched path must return ErrWatchExists without
+	// re-reading the directory under the poller mutex.
+	require.ErrorIs(t, w.Add(dir), ErrWatchExists)
+	require.Equal(t, 1, readDirCalls)
+
+	// Even if the directory disappears while still watched, Add must still
+	// report ErrWatchExists until the watch is removed.
+	require.NoError(t, os.RemoveAll(dir))
+	require.ErrorIs(t, w.Add(dir), ErrWatchExists)
+	require.Equal(t, 1, readDirCalls)
+
+	require.NoError(t, w.Remove(dir))
+	require.ErrorIs(t, w.Add(dir), os.ErrNotExist)
+}
