@@ -150,7 +150,7 @@ func main() {
 	}
 	printStartupBanner(cfg, true)
 	if debugMode && !cfg.Log.Silent {
-		fmt.Println("[debug] mode")
+		fmt.Fprintln(os.Stderr, "[debug] mode")
 	}
 	r, err := runner.NewEngineWithConfig(cfg, debugMode)
 	if err != nil {
