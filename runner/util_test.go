@@ -72,19 +72,31 @@ func TestExpandPathWithDot(t *testing.T) {
 }
 
 func TestExpandPathWithHomePath(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("HOME-based tilde expansion is not reliable on Windows")
-	}
-	path := "~/.conf"
-	result, err := expandPath(path)
-	if err != nil {
-		t.Errorf("expandPath returned an error: %v", err)
-	}
-	home := os.Getenv("HOME")
-	want := filepath.Join(home, path[1:])
-	if result != want {
-		t.Errorf("expected '%s' but got '%s'", want, result)
-	}
+	home := t.TempDir()
+	// expandPath resolves symlinks, so resolve the temp dir too
+	home, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(home, "app"), 0o755))
+
+	t.Run("HOME", func(t *testing.T) {
+		t.Setenv("HOME", home)
+		got, err := expandPath("~/app")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(home, "app"), got)
+	})
+
+	t.Run("no HOME", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		if runtime.GOOS != "windows" {
+			_, err := expandPath("~/app")
+			require.Error(t, err)
+			return
+		}
+		t.Setenv("USERPROFILE", home)
+		got, err := expandPath("~/app")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(home, "app"), got)
+	})
 }
 
 func TestExpandPathSymlinkError(t *testing.T) {

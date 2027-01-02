@@ -299,7 +299,15 @@ func expandPath(path string) (string, error) {
 	expanded := path
 
 	if strings.HasPrefix(path, "~/") {
+		// HOME is usually not set on Windows
 		home := os.Getenv("HOME")
+		if home == "" {
+			var err error
+			home, err = os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("error getting home directory for %v: %w", path, err)
+			}
+		}
 		expanded = filepath.Join(home, path[1:])
 	}
 
