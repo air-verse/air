@@ -206,7 +206,7 @@ func (e *Engine) isIncludeExt(path string) bool {
 			// Wildcard matches all files, but exclude the binary file
 			return !e.isBinPath(path)
 		}
-		if ext == "."+strings.TrimSpace(v) {
+		if strings.EqualFold(ext, "."+strings.TrimSpace(v)) {
 			return true
 		}
 	}

@@ -746,6 +746,20 @@ func TestIsIncludeExt(t *testing.T) {
 	assert.True(t, e.isIncludeExt("/path/to/file.html"))
 	assert.False(t, e.isIncludeExt("main.js"))
 	assert.False(t, e.isIncludeExt("file"))
+	// Extensions are matched case-insensitively, as on case-insensitive
+	// filesystems a template may well be named index.HTML.
+	assert.True(t, e.isIncludeExt("index.HTML"))
+	assert.True(t, e.isIncludeExt("main.Go"))
+
+	ruleEngine := Engine{
+		config: &Config{
+			Build: cfgBuild{
+				Rules: []cfgRule{{IncludeExt: []string{"yaml"}}},
+			},
+		},
+	}
+	assert.Equal(t, 0, ruleEngine.matchRuleIndex("api.YAML"))
+	assert.Equal(t, -1, ruleEngine.matchRuleIndex("api.json"))
 }
 
 func TestIsIncludeExtWildcard(t *testing.T) {

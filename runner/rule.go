@@ -44,7 +44,7 @@ func (e *Engine) ruleMatches(r *cfgRule, path string) bool {
 	ext := filepath.Ext(path)
 	for _, v := range r.IncludeExt {
 		v = strings.TrimSpace(v)
-		if v == extWildcard || ext == "."+v {
+		if v == extWildcard || strings.EqualFold(ext, "."+v) {
 			return true
 		}
 	}
