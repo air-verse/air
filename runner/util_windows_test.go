@@ -109,3 +109,21 @@ func TestStartCmdMissingPowerShell(t *testing.T) {
 	require.ErrorIs(t, err, exec.ErrNotFound)
 	require.Nil(t, cmd)
 }
+
+func TestNewCmdWindowsExeWarningCaseInsensitive(t *testing.T) {
+	// Not parallel: captureColorOutput swaps package-level color state.
+	buf := captureColorOutput(t)
+
+	cfg := defaultConfig()
+	e := Engine{config: &cfg, logger: newLogger(&cfg)}
+
+	for _, cmd := range []string{`.\tmp\main.exe`, `.\tmp\main.EXE`, `.\tmp\main.Exe --flag`} {
+		buf.Reset()
+		_ = e.newCmd(cmd)
+		require.Empty(t, buf.String(), "unexpected non-.exe warning for %q", cmd)
+	}
+
+	buf.Reset()
+	_ = e.newCmd(`.\tmp\main`)
+	require.Contains(t, buf.String(), "CMD will not recognize non .exe file for execution")
+}

@@ -45,7 +45,7 @@ func killProcessTree(pid int) error {
 
 // newCmd returns an unstarted PowerShell command for cmd.
 func (e *Engine) newCmd(cmd string) *exec.Cmd {
-	if !strings.Contains(cmd, ".exe") {
+	if !strings.Contains(strings.ToLower(cmd), ".exe") {
 		e.runnerLog("CMD will not recognize non .exe file for execution, path: %s", cmd)
 	}
 
