@@ -539,9 +539,10 @@ func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
 		return
 	}
 	// A rule can watch a directory the main build would have skipped.
-	// Unmatched files still follow the main build's directory filters.
-	if dir := filepath.Dir(filename); e.inRuleDir(dir) {
-		if included, _ := e.checkIncludeDir(dir); !included && !e.checkIncludeFile(filename) {
+	// Unmatched files still follow the main build's directory filters,
+	// unless include_file lists them.
+	if dir := filepath.Dir(filename); e.inRuleDir(dir) && !e.checkIncludeFile(filename) {
+		if included, _ := e.checkIncludeDir(dir); !included {
 			return
 		}
 		relDir := e.config.rel(dir)
