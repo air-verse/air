@@ -237,7 +237,11 @@ func (r *recording) record(filename string) error {
 	if fi.IsDir() {
 		fis, err := readDir(filename)
 		// The dir may have been removed since Stat.
-		if err != nil && !isNotExist(err) {
+		if err != nil {
+			if isNotExist(err) {
+				r.clear()
+				return nil
+			}
 			return err
 		}
 
@@ -249,7 +253,9 @@ func (r *recording) record(filename string) error {
 	return nil
 }
 
-func readDir(name string) ([]os.FileInfo, error) {
+var readDir = readDirOS
+
+func readDirOS(name string) ([]os.FileInfo, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err
