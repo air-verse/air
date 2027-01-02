@@ -328,6 +328,34 @@ func TestProxy_injectLiveReload(t *testing.T) {
 			},
 			expect: fmt.Sprintf(`<body><h1>test</h1><script>%s</script></body>`, ProxyScript),
 		},
+		{
+			name: "when_uppercase_body_tag_should_be_injected",
+			given: &http.Response{
+				Proto:      "HTTP/1.1",
+				ProtoMajor: 1,
+				ProtoMinor: 1,
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					"Content-Type": []string{"text/html"},
+				},
+				Body: io.NopCloser(strings.NewReader(`<BODY><h1>test</h1></BODY>`)),
+			},
+			expect: fmt.Sprintf(`<BODY><h1>test</h1><script>%s</script></BODY>`, ProxyScript),
+		},
+		{
+			name: "when_body_tag_has_whitespace_should_be_injected",
+			given: &http.Response{
+				Proto:      "HTTP/1.1",
+				ProtoMajor: 1,
+				ProtoMinor: 1,
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					"Content-Type": []string{"text/html"},
+				},
+				Body: io.NopCloser(strings.NewReader("<body><h1>test</h1></body\n>")),
+			},
+			expect: fmt.Sprintf("<body><h1>test</h1><script>%s</script></body\n>", ProxyScript),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -563,6 +591,72 @@ func TestProxy_proxyHandler_HTMLContentDisposition(t *testing.T) {
 			assert.Equal(t, strconv.Itoa(len(tt.body)), rec.Header().Get("Content-Length"))
 			require.Equal(t, len(tt.body), rec.Body.Len())
 			assert.Equal(t, tt.body, rec.Body.String())
+		})
+	}
+}
+
+// Media types and tag names are case-insensitive. A partial response must stay
+// untouched however its content type is written.
+func TestProxy_proxyHandler_UppercaseHTML(t *testing.T) {
+	const page = "<HTML><BODY>Hello</BODY></HTML>"
+	for _, tt := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{name: "full page", status: http.StatusOK, want: "<HTML><BODY>Hello<script>" + ProxyScript + "</script></BODY></HTML>"},
+		{name: "partial content", status: http.StatusPartialContent, want: page},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "Text/HTML; charset=utf-8")
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, page)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			require.Equal(t, tt.status, rec.Code)
+			assert.Equal(t, tt.want, rec.Body.String())
+			assert.Equal(t, strconv.Itoa(len(tt.want)), rec.Header().Get("Content-Length"))
+		})
+	}
+}
+
+// Only the media type decides whether a response is HTML, not its parameters.
+func TestProxy_proxyHandler_HTMLMediaType(t *testing.T) {
+	const page = "<body>Hello</body>"
+	for _, tt := range []struct {
+		contentType string
+		inject      bool
+	}{
+		{contentType: "text/html", inject: true},
+		{contentType: "Text/HTML ; charset=utf-8", inject: true},
+		{contentType: "text/html; charset=utf-8; charset=utf-8", inject: true},
+		{contentType: `application/json; profile="Text/HTML"`},
+		{contentType: `application/json; profile="text/html"`},
+		{contentType: `multipart/related; type="Text/HTML"; boundary=x`},
+	} {
+		t.Run(tt.contentType, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tt.contentType)
+				_, _ = io.WriteString(w, page)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			assert.Equal(t, tt.contentType, rec.Header().Get("Content-Type"))
+			if tt.inject {
+				assert.Contains(t, rec.Body.String(), ProxyScript)
+				return
+			}
+			assert.Equal(t, page, rec.Body.String())
 		})
 	}
 }

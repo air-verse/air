@@ -172,7 +172,7 @@ func (p *Proxy) injectLiveReload(resp *http.Response) (string, bool, error) {
 	page := buf.String()
 
 	// the script will be injected before the end of the body tag. In case the tag is missing, the injection will be skipped with no error.
-	body := strings.LastIndex(page, "</body>")
+	body := lastBodyCloseIndex(page)
 	if body == -1 {
 		return page, decoded, nil
 	}
@@ -294,7 +294,10 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		resp.StatusCode == http.StatusPartialContent ||
 		strings.EqualFold(strings.TrimSpace(disposition), "attachment")
 
-	if skipInjection || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+	// Parameters are not part of the media type, and may mention HTML themselves.
+	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+
+	if skipInjection || !strings.EqualFold(strings.TrimSpace(mediaType), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {
