@@ -28,7 +28,7 @@ jobs:
         with:
           # Build golangci-lint from source with the configured Go version
           install-mode: goinstall
-          version: latest
+          version: v2.16.0
       - name: Install dependency
         run: if [ $(uname) == "Darwin" ]; then brew install gnu-sed ;fi
       - name: Build
@@ -36,11 +36,12 @@ jobs:
       - name: Run unit tests
         env:
           CI: "true"
-        run: go install github.com/go-delve/delve/cmd/dlv@latest && go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
+        run: go install github.com/go-delve/delve/cmd/dlv@v1.28.0 && go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
       - name: Upload unit coverage to Codecov
         uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          version: v11.4.0
           files: ./coverage.txt
           disable_search: true
           flags: unit-${{ runner.os }}
@@ -67,20 +68,21 @@ jobs:
         uses: golangci/golangci-lint-action@v10.0.0
         with:
           install-mode: goinstall
-          version: latest
+          version: v2.16.0
       - name: Run unit tests
         # Keep PowerShell from splitting the dotted -coverprofile argument.
         shell: bash
         env:
           CI: "true"
         run: |
-          go install github.com/go-delve/delve/cmd/dlv@latest
+          go install github.com/go-delve/delve/cmd/dlv@v1.28.0
           go test ./... -v -timeout=5m -covermode=count -coverprofile=coverage.txt
           test -s coverage.txt
       - name: Upload unit coverage to Codecov
         uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          version: v11.4.0
           files: ./coverage.txt
           disable_search: true
           flags: unit-${{ runner.os }}
@@ -103,6 +105,8 @@ jobs:
           fetch-depth: 0
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
       - name: Login to DockerHub

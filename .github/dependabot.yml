@@ -2,6 +2,9 @@
 # each month. Security updates do not follow this schedule: they depend on the
 # repository settings, and are opened only when Dependabot raises an alert and
 # can update to a patched version.
+#
+# Bump by hand: the tool versions in the workflows and Makefile (golangci-lint,
+# goimports, dlv, govulncheck, GoReleaser, Codecov CLI) and the binfmt image.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -24,3 +27,11 @@ updates:
     groups:
       github-actions:
         patterns: ['*']
+
+  # The Go base image in the Dockerfile, tag and digest together.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

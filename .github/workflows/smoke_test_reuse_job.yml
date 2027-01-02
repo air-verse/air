@@ -35,7 +35,7 @@ jobs:
         uses: golangci/golangci-lint-action@v10.0.0
         with:
           install-mode: goinstall
-          version: latest
+          version: v2.16.0
       - name: Install
         if: runner.os != 'Windows'
         run: make install
@@ -56,6 +56,7 @@ jobs:
         uses: codecov/codecov-action@v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          version: v11.4.0
           files: ./coverage-e2e.txt
           disable_search: true
           flags: e2e-${{ runner.os }}
