@@ -892,11 +892,12 @@ func (c *Config) runnerBin() string {
 // runnerCommandBin returns runnerBin ready to start the shell command line.
 // full_bin is already a command line that may set environment variables and
 // pass arguments, so it is quoted only when it names a single file, such as
-// an absolute path with spaces.
+// an absolute path with spaces. The shell expands variables inside the quotes,
+// so they are expanded here too when looking for the file.
 func (c *Config) runnerCommandBin() string {
 	bin := c.runnerBin()
 	if len(c.Build.FullBin) > 0 {
-		if info, err := os.Stat(bin); err != nil || info.IsDir() {
+		if info, err := os.Stat(os.ExpandEnv(bin)); err != nil || info.IsDir() {
 			return bin
 		}
 	}

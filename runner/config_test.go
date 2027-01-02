@@ -1455,6 +1455,8 @@ func TestRunnerCommandBin(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Setenv("AIR_TEST_DIR", strings.TrimPrefix(filepath.Dir(dir), "/"))
+
 	tests := []struct {
 		name    string
 		bin     string
@@ -1463,6 +1465,7 @@ func TestRunnerCommandBin(t *testing.T) {
 	}{
 		{name: "bin with spaces", bin: binPath, want: `"` + binPath + `"`},
 		{name: "full_bin naming a file with spaces", fullBin: binPath, want: `"` + binPath + `"`},
+		{name: "full_bin naming a file with a variable and spaces", fullBin: "/$AIR_TEST_DIR/my project/main", want: `"/$AIR_TEST_DIR/my project/main"`},
 		{name: "absolute full_bin command line", fullBin: "/usr/bin/env APP_ENV=dev ./tmp/main", want: "/usr/bin/env APP_ENV=dev ./tmp/main"},
 		{name: "relative full_bin command line", fullBin: "APP_ENV=dev ./tmp/main", want: "APP_ENV=dev ./tmp/main"},
 	}
