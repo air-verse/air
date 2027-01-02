@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -152,6 +153,67 @@ func TestRunRuleCoalescesEventsAndLogsFailure(t *testing.T) {
 	close(e.exitCh)
 	<-done
 	assert.Empty(t, failures, "both events must share one run")
+}
+
+func TestRunRuleStopsDuringDebounceOnExit(t *testing.T) {
+	t.Run("exits during debounce without running cmd", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			cfg := defaultConfig()
+			cfg.Root = t.TempDir()
+			cfg.Build.Rules = []cfgRule{{Name: "assets", Cmd: "echo\x00unexpected", Delay: 5000}}
+			events := make(chan string, 2)
+			e := &Engine{
+				config:       &cfg,
+				logger:       newLogger(&cfg),
+				exitCh:       make(chan bool),
+				ruleEventChs: []chan string{events},
+			}
+			logs := captureEngineLog(e, "runner")
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				e.runRule(0)
+			}()
+
+			events <- filepath.Join(cfg.Root, "a.js")
+			synctest.Wait()
+
+			start := time.Now()
+			close(e.exitCh)
+			<-done
+
+			assert.Zero(t, time.Since(start), "runRule must abort debounce immediately on exit")
+			assert.Empty(t, logs.String(), "runRule must not run cmd after exit")
+		})
+	})
+
+	t.Run("does not run buffered event after exit", func(t *testing.T) {
+		for range 20 {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := defaultConfig()
+				cfg.Root = t.TempDir()
+				cfg.Build.Rules = []cfgRule{{Name: "assets", Cmd: "echo\x00unexpected", Delay: 100}}
+				events := make(chan string, 1)
+				events <- filepath.Join(cfg.Root, "a.js")
+				exitCh := make(chan bool)
+				close(exitCh)
+				e := &Engine{
+					config:       &cfg,
+					logger:       newLogger(&cfg),
+					exitCh:       exitCh,
+					ruleEventChs: []chan string{events},
+				}
+				logs := captureEngineLog(e, "runner")
+
+				start := time.Now()
+				e.runRule(0)
+
+				assert.Zero(t, time.Since(start))
+				assert.Empty(t, logs.String())
+			})
+		}
+	})
 }
 
 func TestRuleWatchRespectsBuildExcludeDir(t *testing.T) {
