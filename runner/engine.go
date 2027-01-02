@@ -91,6 +91,14 @@ func NewEngineWithConfig(cfg *Config, debugMode bool) (*Engine, error) {
 		runArgs = append(runArgs, entryArgs...)
 	}
 	runArgs = append(runArgs, cfg.Build.ArgsBin...)
+	if len(cfg.Build.Entrypoint) == 0 || len(cfg.Build.FullBin) > 0 {
+		// bin and full_bin run as a shell command line, and args_bin may rely on that. Arguments from
+		// air's own command line were already parsed by the user's shell, so keep them as they are.
+		// With entrypoint, entrypointCommand quotes every argument.
+		for i := len(runArgs) - cfg.Build.runtimeArgCount; i < len(runArgs); i++ {
+			runArgs[i] = quoteShellArg(runArgs[i])
+		}
+	}
 	ruleEventChs := make([]chan string, len(cfg.Build.Rules))
 	for i := range ruleEventChs {
 		ruleEventChs[i] = make(chan string, 100)

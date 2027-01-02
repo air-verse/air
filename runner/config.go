@@ -142,6 +142,7 @@ type cfgBuild struct {
 	regexCompiled          []*regexp.Regexp
 	includeDirAbs          []string
 	extraIncludeDirs       []string
+	runtimeArgCount        int // how many of the last ArgsBin entries came from the command line
 }
 
 func (c *cfgBuild) RegexCompiled() ([]*regexp.Regexp, error) {
@@ -692,6 +693,7 @@ func (c *Config) preprocess(args map[string]TomlInfo) error {
 	// Join runtime arguments with the configuration arguments
 	runtimeArgs := flag.Args()
 	c.Build.ArgsBin = append(c.Build.ArgsBin, runtimeArgs...)
+	c.Build.runtimeArgCount = len(runtimeArgs)
 
 	// Compile the exclude regexes if there are any patterns in the config file
 	if len(c.Build.ExcludeRegex) > 0 {

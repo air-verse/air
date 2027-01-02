@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -2052,6 +2053,57 @@ TEST_GLOBAL_VAR=still_overridden
 
 	assert.Equal(t, "final_value", os.Getenv("TEST_VAR1"), "TEST_VAR1 should be final")
 	assert.Equal(t, originalValue, os.Getenv("TEST_GLOBAL_VAR"), "TEST_GLOBAL_VAR should be restored to original value")
+}
+
+// The test binary is the app here, so the test covers the shell of every OS.
+func TestRunBinPassesRuntimeArgumentsVerbatim(t *testing.T) {
+	if out := os.Getenv("AIR_ARGS_OUT"); out != "" {
+		require.NoError(t, os.WriteFile(out+".tmp", []byte(strings.Join(flag.Args(), "\n")), 0o644))
+		require.NoError(t, os.Rename(out+".tmp", out))
+		return
+	}
+
+	runtimeArgs := []string{"--", "hello world", "$HOME", "it's", "postgres://localhost/app?sslmode=disable&pool=5", "(a;b)", "*", ">5"}
+	oldArgs := os.Args
+	t.Cleanup(func() {
+		os.Args = oldArgs
+		flag.Parse()
+	})
+	os.Args = append([]string{"air", "--"}, runtimeArgs...)
+	flag.Parse()
+
+	for _, name := range []string{"bin", "full_bin"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			out := filepath.Join(dir, "args.txt")
+			t.Setenv("AIR_ARGS_OUT", out)
+
+			cfg := defaultConfig()
+			cfg.Root = dir
+			cfg.Log.Silent = true
+			if name == "bin" {
+				cfg.Build.Bin = oldArgs[0]
+			} else {
+				cfg.Build.FullBin = oldArgs[0]
+			}
+			// args_bin is still parsed by the shell, which removes these quotes.
+			cfg.Build.ArgsBin = []string{"'-test.run=^TestRunBinPassesRuntimeArgumentsVerbatim$'"}
+			require.NoError(t, cfg.preprocess(nil))
+
+			e, err := NewEngineWithConfig(&cfg, true)
+			require.NoError(t, err)
+			require.NoError(t, e.runBin())
+			defer e.stopBin()
+
+			require.Eventually(t, func() bool {
+				_, statErr := os.Stat(out)
+				return statErr == nil
+			}, 10*time.Second, 20*time.Millisecond)
+			data, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Equal(t, strings.Join(runtimeArgs[1:], "\n"), string(data))
+		})
+	}
 }
 
 func TestRunBinPassesEntrypointArgumentsVerbatim(t *testing.T) {
