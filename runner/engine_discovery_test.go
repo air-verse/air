@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -66,6 +67,117 @@ func TestWatchNewDirRoutesDiscoveredFiles(t *testing.T) {
 	}
 	require.Empty(t, e.eventCh)
 	require.Empty(t, e.ruleEventChs[0])
+}
+
+// A directory that is moved away only reports its own name, and so does a deleted one when
+// polling. Its files must still be queued.
+func TestGoneDirQueuesItsFiles(t *testing.T) {
+	native := func(t *testing.T) filenotify.FileWatcher {
+		w, err := filenotify.NewEventWatcher()
+		require.NoError(t, err)
+		return w
+	}
+	polling := func(*testing.T) filenotify.FileWatcher {
+		return filenotify.NewPollingWatcher(10 * time.Millisecond)
+	}
+	moveOut := func(dir string) error {
+		return os.Rename(dir, filepath.Join(filepath.Dir(dir), "..", filepath.Base(dir)))
+	}
+	hide := func(dir string) error {
+		return os.Rename(dir, filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)))
+	}
+
+	for _, tc := range []struct {
+		name    string
+		watcher func(*testing.T) filenotify.FileWatcher
+		remove  func(string) error
+	}{
+		{"moved out", native, moveOut},
+		{"moved out when polling", polling, moveOut},
+		{"hidden", native, hide},
+		{"hidden when polling", polling, hide},
+		{"deleted when polling", polling, os.RemoveAll},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			root := filepath.Join(base, "app")
+			pkg := filepath.Join(root, "pkg")
+			docs := filepath.Join(root, "docs")
+			sub := filepath.Join(pkg, "sub")
+			if runtime.GOOS == "windows" {
+				// Windows cannot move a directory while its subdirectories are watched.
+				sub = pkg
+			}
+			file := filepath.Join(sub, "old.go")
+			added := filepath.Join(sub, "new.go")
+			ruleFile := filepath.Join(pkg, "api.proto")
+			ignored := filepath.Join(pkg, "old_test.go")
+			for _, path := range []string{file, ruleFile, ignored, filepath.Join(docs, "notes.txt")} {
+				writeFile(t, path, "")
+			}
+
+			cfg := defaultConfig()
+			cfg.Root = root
+			cfg.Build.IncludeExt = []string{"go"}
+			cfg.Build.regexCompiled = []*regexp.Regexp{regexp.MustCompile(`_test\.go$`)}
+			cfg.Build.Rules = []cfgRule{{Cmd: "unused", IncludeExt: []string{"proto"}}}
+			require.NoError(t, cfg.Build.normalizeRules(root))
+			e := &Engine{
+				config:        &cfg,
+				logger:        newLogger(&cfg),
+				watcher:       tc.watcher(t),
+				eventCh:       make(chan buildEvent, 20),
+				ruleEventChs:  []chan string{make(chan string, 20)},
+				watcherStopCh: make(chan bool),
+			}
+			t.Cleanup(func() {
+				close(e.watcherStopCh)
+				require.NoError(t, e.watcher.Close())
+			})
+			require.NoError(t, e.watchTree(root, nil))
+
+			remove := func(dir string) {
+				t.Helper()
+				// Windows refuses this while the poller is reading the directory.
+				require.Eventually(t, func() bool { return tc.remove(dir) == nil }, 5*time.Second, 10*time.Millisecond)
+			}
+			// queued returns the files queued until want is among them.
+			queued := func(want string) map[string]bool {
+				t.Helper()
+				files := map[string]bool{}
+				for !files[want] {
+					select {
+					case event := <-e.eventCh:
+						files[event.filename] = true
+					case <-time.After(5 * time.Second):
+						t.Fatalf("%s was not queued, only %v", want, files)
+					}
+				}
+				return files
+			}
+
+			// Neither the test file nor docs starts a build. The new file shows that air is done
+			// with both of them.
+			require.NoError(t, os.Remove(ignored))
+			remove(docs)
+			time.Sleep(200 * time.Millisecond)
+			writeFile(t, added, "package sub\n")
+			require.Equal(t, map[string]bool{added: true}, queued(added))
+			time.Sleep(200 * time.Millisecond)
+			for len(e.eventCh) > 0 {
+				<-e.eventCh
+			}
+
+			remove(pkg)
+			first := queued(file)
+			if !first[added] {
+				queued(added)
+			}
+			require.Eventually(t, func() bool { return len(e.ruleEventChs[0]) > 0 }, 5*time.Second, 10*time.Millisecond)
+			require.Equal(t, ruleFile, <-e.ruleEventChs[0])
+		})
+	}
 }
 
 func TestWatchTreeHiddenRootDirectory(t *testing.T) {

@@ -60,6 +60,10 @@ type Engine struct {
 	// ownWatchRuleFiles holds the rule include_file paths that are watched as single files, because
 	// their directory is not watched. They have to be rewatched after an atomic editor save.
 	ownWatchRuleFiles sync.Map
+	// watchedPaths holds every path that has a watch, and knownFiles the files in them that can
+	// start a build or a rule, so that the files can be queued when their directory goes away.
+	watchedPaths sync.Map
+	knownFiles   sync.Map
 
 	ll sync.Mutex // lock for logger
 
@@ -246,11 +250,14 @@ func (e *Engine) watchTreeUnique(root string, onFile func(string), registered *s
 					return err
 				}
 			}
-			if onFile != nil && info.Mode().IsRegular() {
+			if info.Mode().IsRegular() {
 				parent := filepath.Dir(path)
 				inDir, _ := e.checkIncludeDir(parent)
 				if explicit || inDir || e.inRuleDir(parent) {
-					onFile(path)
+					e.rememberFile(path)
+					if onFile != nil {
+						onFile(path)
+					}
 				}
 			}
 			return nil
@@ -375,6 +382,7 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 	if _, loaded := registered.LoadOrStore(path, struct{}{}); loaded {
 		return nil
 	}
+	e.watchedPaths.Store(path, struct{}{})
 	if err := e.watcher.Add(path); err != nil {
 		// Keep walking a restored directory so its new children get watches too.
 		if errors.Is(err, filenotify.ErrWatchExists) {
@@ -419,6 +427,11 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 					e.watchNewDir(ev)
 					break
 				}
+				if _, err := os.Lstat(ev.Name); errors.Is(err, os.ErrNotExist) {
+					e.queueFilesOfGoneDir(ev.Name)
+				} else {
+					e.rememberFile(ev.Name)
+				}
 				e.queueFileEvent(ev.Name, renameOrRemoveEvent(ev), false)
 			case err, ok := <-e.watcher.Errors():
 				if !ok {
@@ -429,6 +442,33 @@ func (e *Engine) watchPath(path string, registered *sync.Map) error {
 		}
 	}()
 	return nil
+}
+
+// rememberFile keeps a file that can start a build or a rule in knownFiles.
+// queueFileEvent checks the other filters when the file is queued.
+func (e *Engine) rememberFile(path string) {
+	if e.isIncludeExt(path) || e.checkIncludeFile(path) || e.matchRuleIndex(path) >= 0 {
+		e.knownFiles.Store(path, struct{}{})
+	}
+}
+
+// queueFilesOfGoneDir queues the files of a directory that no longer exists.
+// A directory that was moved, e.g. to the trash, only reports its own name,
+// and so does a deleted one when polling.
+func (e *Engine) queueFilesOfGoneDir(path string) {
+	e.knownFiles.Delete(path)
+	// Skip the search for the many paths that are not directories.
+	if _, ok := e.watchedPaths.LoadAndDelete(path); !ok {
+		return
+	}
+	prefix := path + string(filepath.Separator)
+	e.knownFiles.Range(func(key, _ any) bool {
+		if file, ok := key.(string); ok && strings.HasPrefix(file, prefix) {
+			e.knownFiles.Delete(file)
+			e.queueFileEvent(file, false, false)
+		}
+		return true
+	})
 }
 
 func (e *Engine) queueFileEvent(filename string, rewatch, discovered bool) {
