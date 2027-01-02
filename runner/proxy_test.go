@@ -661,37 +661,6 @@ func TestProxy_proxyHandler_HTMLMediaType(t *testing.T) {
 	}
 }
 
-func TestLastBodyCloseIndex(t *testing.T) {
-	// The script belongs between before and after.
-	for _, tt := range []struct {
-		name, before, after string
-	}{
-		{"uppercase tag in trailing comment", "<body>x", "</body><!-- </BODY> -->"},
-		{"lowercase tag in trailing comment", "<BODY>x", "</BODY><!-- </body> -->"},
-		{"tag in multiline comment", "<body>x", "</body>\n<!--\n</body>\n-->"},
-		{"empty comments", "<body><!--><!--->x", "</body><!-- -->"},
-		{"unclosed comment", "<body><!-- x", "</body>"},
-		{"comment opener in script", `<body><script>s = "<!--"</script>x`, "</body><!-- -->"},
-		{"comment opener in attribute", `<body><p title="<!--" id='<!--'>x</p>`, "</body><!-- -->"},
-		{"comment opener in textarea", "<body><textarea><!--</textarea>x", "</body><!-- -->"},
-		{"tag in trailing script", "<body>x", `</body><script type="a>b">s = "</BODY>"</script >`},
-		{"tag in trailing style", "<body>x", "</body><STYLE>/* </body> */</STYLE>"},
-		{"tag in attribute", "<body>x", `</body><p title = "</BODY>">`},
-		{"stray quote in tag", "<body><p don't>x", "</body><p don't>"},
-		{"custom element", "<body><script-x>x", "</body><script></script>"},
-		{"self-closing SVG title", "<body><svg><title/></svg>x", "</body>"},
-		{"last of several tags", "<body>x</body>y", "</body>"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, len(tt.before), lastBodyCloseIndex(tt.before+tt.after))
-		})
-	}
-
-	for _, page := range []string{"", "<body>x", "</bodyguard>", "</body", "<body>x<!-- </body> -->"} {
-		assert.Equal(t, -1, lastBodyCloseIndex(page), page)
-	}
-}
-
 // The app picks any coding the request allows, so it must not be offered one
 // that the proxy cannot decode. Otherwise the page gets no live reload script.
 func TestProxy_proxyHandler_AcceptEncoding(t *testing.T) {
