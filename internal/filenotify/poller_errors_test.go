@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/require"
 )
 
@@ -193,4 +194,72 @@ func TestPollerTransientReadDirErrorEmitsNoSpuriousEvents(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	})
+}
+
+func TestPollerCheckForChangesDirRemovedBeforeReadDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
+
+	item, err := newItemToWatch(dir)
+	require.NoError(t, err)
+
+	origReadDir := readDir
+	t.Cleanup(func() { readDir = origReadDir })
+	removed := false
+	readDir = func(name string) ([]os.FileInfo, error) {
+		if !removed && name == dir {
+			removed = true
+			if err := os.RemoveAll(dir); err != nil {
+				return nil, err
+			}
+		}
+		return origReadDir(name)
+	}
+
+	evs, err := item.checkForChanges()
+	require.NoError(t, err)
+	require.Nil(t, item.right.FileInfo)
+	require.Empty(t, item.right.entries)
+	require.Equal(t, []fsnotify.Event{{Op: fsnotify.Remove, Name: dir}}, evs)
+}
+
+func TestPollerAddDirRemovedBeforeReadDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	origReadDir := readDir
+	t.Cleanup(func() { readDir = origReadDir })
+	removed := false
+	readDir = func(name string) ([]os.FileInfo, error) {
+		if !removed && name == dir {
+			removed = true
+			if err := os.RemoveAll(dir); err != nil {
+				return nil, err
+			}
+		}
+		return origReadDir(name)
+	}
+
+	w := NewPollingWatcher(watchWaitTime)
+	defer w.Close()
+
+	require.ErrorIs(t, w.Add(dir), os.ErrNotExist)
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, w.Add(dir), "a directory removed before readDir must not register a watch")
+}
+
+func TestPollerAddReadDirNonNotExistError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watched")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	origReadDir := readDir
+	t.Cleanup(func() { readDir = origReadDir })
+	readDir = func(string) ([]os.FileInfo, error) {
+		return nil, os.ErrPermission
+	}
+
+	w := NewPollingWatcher(watchWaitTime)
+	defer w.Close()
+	require.ErrorIs(t, w.Add(dir), os.ErrPermission)
 }
