@@ -59,6 +59,10 @@ func (w *filePoller) Add(name string) error {
 		return errPollerClosed
 	}
 
+	if _, exists := w.watches[name]; exists {
+		return ErrWatchExists
+	}
+
 	item, err := newItemToWatch(name)
 	if err != nil {
 		return err
@@ -69,9 +73,6 @@ func (w *filePoller) Add(name string) error {
 
 	if w.watches == nil {
 		w.watches = make(map[string]*watchHandle)
-	}
-	if _, exists := w.watches[name]; exists {
-		return ErrWatchExists
 	}
 	handle := &watchHandle{stop: make(chan struct{}), exited: make(chan struct{})}
 	w.watches[name] = handle
