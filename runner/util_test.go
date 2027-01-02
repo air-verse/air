@@ -1170,12 +1170,19 @@ func TestIsDangerousRoot(t *testing.T) {
 	}
 
 	if runtime.GOOS == "windows" {
+		driveRoot := filepath.VolumeName(homeDir) + string(filepath.Separator)
 		tests = []struct {
 			name        string
 			path        string
 			isDangerous bool
 			description string
 		}{
+			{
+				name:        "drive root directory",
+				path:        driveRoot,
+				isDangerous: true,
+				description: fmt.Sprintf("root directory (%s)", driveRoot),
+			},
 			{
 				name:        "user home directory",
 				path:        homeDir,
@@ -1297,6 +1304,44 @@ func TestIsDangerousRootHomeIsSymlink(t *testing.T) {
 			assert.False(t, isDangerous)
 		})
 	}
+}
+
+func TestIsDangerousRootSymlinkToFilesystemRoot(t *testing.T) {
+	tmpDir := t.TempDir()
+	root := filepath.VolumeName(tmpDir) + string(filepath.Separator)
+	link := filepath.Join(tmpDir, "root")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+
+	isDangerous, desc := isDangerousRoot(link)
+	assert.True(t, isDangerous)
+	assert.Equal(t, fmt.Sprintf("root directory (%s)", root), desc)
+}
+
+func TestEqualPath(t *testing.T) {
+	assert.True(t, equalPath("/home/user", "/home/user", false))
+	assert.False(t, equalPath("/home/User", "/home/user", false))
+	assert.True(t, equalPath(`C:\Users\Alice`, `c:\users\alice`, true))
+	assert.False(t, equalPath(`C:\Users\Alice`, `C:\Users\Bob`, true))
+}
+
+func TestIsDangerousRootCaseInsensitiveHomeWindows(t *testing.T) {
+	if runtime.GOOS != PlatformWindows {
+		t.Skip("case-insensitive home matching is Windows-specific")
+	}
+
+	fakeHome := filepath.Join(t.TempDir(), "MixedCaseHome")
+	t.Setenv("USERPROFILE", fakeHome)
+
+	for _, variant := range []string{strings.ToLower(fakeHome), strings.ToUpper(fakeHome)} {
+		isDangerous, desc := isDangerousRoot(variant)
+		assert.True(t, isDangerous, "expected %s to match home %s", variant, fakeHome)
+		assert.Equal(t, "home directory (~)", desc)
+	}
+
+	isDangerous, _ := isDangerousRoot(filepath.Join(strings.ToLower(fakeHome), "project"))
+	assert.False(t, isDangerous)
 }
 
 // Regression test for https://github.com/air-verse/air/issues/531. Makes sure

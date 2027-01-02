@@ -681,29 +681,40 @@ func entrypointCommand(bin string, args ...string) string {
 	return b.String()
 }
 
+func isFilesystemRoot(path string) bool {
+	return filepath.IsAbs(path) && filepath.Dir(path) == path
+}
+
+func equalPath(a, b string, caseInsensitive bool) bool {
+	if caseInsensitive {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // isDangerousRoot checks if the given path is a dangerous root directory
 // that could cause excessive file watching (home dir, root dir, etc.)
 // Returns true and a description if the path is dangerous.
 func isDangerousRoot(path string) (bool, string) {
-	// Get absolute path
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return false, ""
 	}
 	absPath = filepath.Clean(absPath)
-	// Resolve symlinks so that e.g. a $HOME of /home/user still matches a
-	// working directory reported as /var/home/user (Fedora Silverblue) or
+
+	// Resolve symlinks to handle platform aliases like /var -> /private/var or
 	// /private/var/... (macOS).
 	resolvedPath := resolveSymlinks(absPath)
 
-	matches := func(target string) bool {
-		target = filepath.Clean(target)
-		return absPath == target || resolvedPath == resolveSymlinks(target)
+	// Check filesystem root directory (e.g. "/" on Unix or "C:\\" on Windows)
+	if isFilesystemRoot(absPath) || isFilesystemRoot(resolvedPath) {
+		return true, fmt.Sprintf("root directory (%s)", resolvedPath)
 	}
 
-	// Check root directory
-	if matches("/") {
-		return true, "root directory (/)"
+	caseInsensitive := runtime.GOOS == PlatformWindows
+	matches := func(target string) bool {
+		target = filepath.Clean(target)
+		return equalPath(absPath, target, caseInsensitive) || equalPath(resolvedPath, resolveSymlinks(target), caseInsensitive)
 	}
 
 	// Check home directory
@@ -713,7 +724,7 @@ func isDangerousRoot(path string) (bool, string) {
 	}
 
 	// Check /root (root user's home, in case UserHomeDir returns something else)
-	if matches("/root") {
+	if runtime.GOOS != PlatformWindows && matches("/root") {
 		return true, "/root directory"
 	}
 
