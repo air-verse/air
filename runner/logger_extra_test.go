@@ -2,6 +2,8 @@ package runner
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/fatih/color"
@@ -49,7 +51,7 @@ func TestGetLoggerFallsBackToRawLogger(t *testing.T) {
 
 	// An unknown name falls back to the raw logger, which still logs.
 	l.getLogger("no-such-logger")("fallback message")
-	assert.NotNil(t, rawLogger())
+	assert.NotNil(t, rawLogger(cfg.Log))
 	assert.Empty(t, buf.String(), "raw logger should not write through color.Error")
 }
 
@@ -86,4 +88,55 @@ func TestNewLoggerReturnsNilWithoutConfig(t *testing.T) {
 	t.Parallel()
 
 	assert.Nil(t, newLogger(nil))
+}
+
+func captureStderrOutput(t *testing.T, fn func()) string {
+	t.Helper()
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stderr = w
+	defer func() { os.Stderr = oldStderr }()
+
+	fn()
+	require.NoError(t, w.Close())
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	return string(out)
+}
+
+func TestDefaultAndFallbackLoggersRespectLogConfig(t *testing.T) {
+	// Not parallel: swaps package-level color.Error and os.Stderr.
+	t.Run("silent suppresses default and fallback loggers", func(t *testing.T) {
+		buf := captureColorOutput(t)
+		cfg := defaultConfig()
+		cfg.Log.Silent = true
+		l := newLogger(&cfg)
+		require.NotNil(t, l)
+
+		stderrOut := captureStderrOutput(t, func() {
+			l.getLogger("default")("should be silent")
+			l.getLogger("no-such-logger")("should also be silent")
+		})
+
+		assert.Empty(t, buf.String(), "default logger must respect log.silent")
+		assert.Empty(t, stderrOut, "fallback raw logger must respect log.silent")
+	})
+
+	t.Run("add time applies to default and fallback loggers", func(t *testing.T) {
+		buf := captureColorOutput(t)
+		cfg := defaultConfig()
+		cfg.Log.AddTime = true
+		l := newLogger(&cfg)
+		require.NotNil(t, l)
+
+		stderrOut := captureStderrOutput(t, func() {
+			l.getLogger("default")("default timed")
+			l.getLogger("no-such-logger")("fallback timed")
+		})
+
+		assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] default timed\n$`, buf.String())
+		assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] fallback timed\n$`, stderrOut)
+	})
 }
