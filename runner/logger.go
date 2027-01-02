@@ -41,7 +41,7 @@ func newLogger(cfg *Config) *logger {
 	for name, nameColor := range colors {
 		loggers[name] = newLogFunc(nameColor, cfg.Log)
 	}
-	loggers["default"] = defaultLogger()
+	loggers["default"] = defaultLogger(cfg.Log)
 	return &logger{
 		config:  cfg,
 		colors:  colors,
@@ -98,18 +98,18 @@ func (l *logger) watcher() logFunc {
 	return l.getLogger("watcher")
 }
 
-func rawLogger() logFunc {
-	return newLogFunc("raw", defaultConfig().Log)
+func rawLogger(cfg cfgLog) logFunc {
+	return newLogFunc(rawColor, cfg)
 }
 
-func defaultLogger() logFunc {
-	return newLogFunc("white", defaultConfig().Log)
+func defaultLogger(cfg cfgLog) logFunc {
+	return newLogFunc("white", cfg)
 }
 
 func (l *logger) getLogger(name string) logFunc {
 	v, ok := l.loggers[name]
 	if !ok {
-		return rawLogger()
+		return rawLogger(l.config.Log)
 	}
 	return v
 }
