@@ -293,6 +293,18 @@ func TestOutputStreams(t *testing.T) {
 	assert.NotContains(t, air.stderr.String(), "httpapp: listening")
 }
 
+// Debug mode notice is air's own diagnostic output, so it belongs on stderr.
+func TestDebugModeGoesToStderr(t *testing.T) {
+	t.Parallel()
+	res := runMissingRoot(t, "", "-d")
+	assert.Empty(t, res.stdout)
+	assert.Contains(t, res.stderr, "[debug] mode")
+
+	silent := runMissingRoot(t, "[log]\nsilent = true\n", "-d")
+	assert.Empty(t, silent.stdout)
+	assert.Empty(t, silent.stderr)
+}
+
 // Running in the home directory would watch far too many files.
 func TestRefusesHomeDirectory(t *testing.T) {
 	t.Parallel()
