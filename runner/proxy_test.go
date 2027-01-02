@@ -626,6 +626,72 @@ func TestProxy_proxyHandler_UppercaseHTML(t *testing.T) {
 	}
 }
 
+// Only the media type decides whether a response is HTML, not its parameters.
+func TestProxy_proxyHandler_HTMLMediaType(t *testing.T) {
+	const page = `{"html":"<body>Hello</body>"}`
+	for _, tt := range []struct {
+		contentType string
+		inject      bool
+	}{
+		{contentType: "text/html", inject: true},
+		{contentType: "Text/HTML ; charset=utf-8", inject: true},
+		{contentType: "text/html; charset=utf-8; charset=utf-8", inject: true},
+		{contentType: `application/json; profile="Text/HTML"`},
+		{contentType: `application/json; profile="text/html"`},
+		{contentType: `multipart/related; type="Text/HTML"; boundary=x`},
+	} {
+		t.Run(tt.contentType, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tt.contentType)
+				_, _ = io.WriteString(w, page)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			assert.Equal(t, tt.contentType, rec.Header().Get("Content-Type"))
+			if tt.inject {
+				assert.Contains(t, rec.Body.String(), ProxyScript)
+				return
+			}
+			assert.Equal(t, page, rec.Body.String())
+		})
+	}
+}
+
+func TestLastBodyCloseIndex(t *testing.T) {
+	// The script belongs between before and after.
+	for _, tt := range []struct {
+		name, before, after string
+	}{
+		{"uppercase tag in trailing comment", "<body>x", "</body><!-- </BODY> -->"},
+		{"lowercase tag in trailing comment", "<BODY>x", "</BODY><!-- </body> -->"},
+		{"tag in multiline comment", "<body>x", "</body>\n<!--\n</body>\n-->"},
+		{"empty comments", "<body><!--><!--->x", "</body><!-- -->"},
+		{"unclosed comment", "<body><!-- x", "</body>"},
+		{"comment opener in script", `<body><script>s = "<!--"</script>x`, "</body><!-- -->"},
+		{"comment opener in attribute", `<body><p title="<!--" id='<!--'>x</p>`, "</body><!-- -->"},
+		{"comment opener in textarea", "<body><textarea><!--</textarea>x", "</body><!-- -->"},
+		{"tag in trailing script", "<body>x", `</body><script type="a>b">s = "</BODY>"</script >`},
+		{"tag in trailing style", "<body>x", "</body><STYLE>/* </body> */</STYLE>"},
+		{"tag in attribute", "<body>x", `</body><p title = "</BODY>">`},
+		{"stray quote in tag", "<body><p don't>x", "</body><p don't>"},
+		{"custom element", "<body><script-x>x", "</body><script></script>"},
+		{"self-closing SVG title", "<body><svg><title/></svg>x", "</body>"},
+		{"last of several tags", "<body>x</body>y", "</body>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, len(tt.before), lastBodyCloseIndex(tt.before+tt.after))
+		})
+	}
+
+	for _, page := range []string{"", "<body>x", "</bodyguard>", "</body", "<body>x<!-- </body> -->"} {
+		assert.Equal(t, -1, lastBodyCloseIndex(page), page)
+	}
+}
+
 // The app picks any coding the request allows, so it must not be offered one
 // that the proxy cannot decode. Otherwise the page gets no live reload script.
 func TestProxy_proxyHandler_AcceptEncoding(t *testing.T) {

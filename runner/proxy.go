@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -181,22 +182,28 @@ func (p *Proxy) injectLiveReload(resp *http.Response) (string, bool, error) {
 	return page[:body] + script + page[body:], decoded, nil
 }
 
+// htmlToken matches the markup that can hide a closing body tag, and captures
+// the closing body tags that are left. Comments, quoted attributes and the text
+// of script-like elements are skipped as a whole, because a tag in there is only
+// text to the browser. Unclosed ones match nothing and do not hide what follows.
+var htmlToken = func() *regexp.Regexp {
+	const tagEnd = `(?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*>`
+	alternatives := []string{`<!--(?:-?>|.*?--!?>)`, `(</body\s*>)`}
+	for _, name := range []string{"script", "style", "textarea", "title"} {
+		alternatives = append(alternatives, `<`+name+`(?:>|[\s/]`+tagEnd+`).*?</`+name+`[\s/>]`)
+	}
+	alternatives = append(alternatives, `</?[a-z]`+tagEnd)
+	return regexp.MustCompile(`(?is)` + strings.Join(alternatives, "|"))
+}()
+
 // lastBodyCloseIndex returns the index of the last closing body tag in page,
 // or -1 if there is none. HTML tag names are case-insensitive and whitespace
 // may precede the closing bracket, so "</BODY >" counts as well as "</body>".
 func lastBodyCloseIndex(page string) int {
-	const tag = "</body"
 	last := -1
-	for i := 0; i+len(tag) <= len(page); i++ {
-		if page[i] != '<' || !strings.EqualFold(page[i:i+len(tag)], tag) {
-			continue
-		}
-		j := i + len(tag)
-		for j < len(page) && (page[j] == ' ' || page[j] == '\t' || page[j] == '\n' || page[j] == '\r' || page[j] == '\f') {
-			j++
-		}
-		if j < len(page) && page[j] == '>' {
-			last = i
+	for _, m := range htmlToken.FindAllStringSubmatchIndex(page, -1) {
+		if m[2] >= 0 {
+			last = m[2]
 		}
 	}
 	return last
@@ -315,7 +322,10 @@ func (p *Proxy) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		resp.StatusCode == http.StatusPartialContent ||
 		strings.EqualFold(strings.TrimSpace(disposition), "attachment")
 
-	if skipInjection || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+	// Parameters are not part of the media type, and may mention HTML themselves.
+	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+
+	if skipInjection || !strings.EqualFold(strings.TrimSpace(mediaType), "text/html") {
 		// Check flusher support BEFORE writing headers for streaming responses
 		var flusher http.Flusher
 		if streaming {
