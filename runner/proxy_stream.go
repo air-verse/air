@@ -48,7 +48,8 @@ func (stream *ProxyStream) Stop() {
 		close(sub.msgCh)
 		delete(stream.subscribers, id)
 	}
-	stream.count.Store(0)
+	// Keep count monotonic so a late RemoveSubscriber from before Stop cannot
+	// close a subscriber added afterwards with the same ID.
 }
 
 func (stream *ProxyStream) AddSubscriber() *Subscriber {
