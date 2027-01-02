@@ -98,8 +98,19 @@ func (e *Engine) runRule(idx int) {
 		select {
 		case <-e.exitCh:
 			return
+		default:
+		}
+		select {
+		case <-e.exitCh:
+			return
 		case filename := <-ch:
-			time.Sleep(rule.delay())
+			timer := time.NewTimer(rule.delay())
+			select {
+			case <-e.exitCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			// coalesce the burst of events into a single run
 			for drained := false; !drained; {
 				select {
@@ -107,6 +118,11 @@ func (e *Engine) runRule(idx int) {
 				default:
 					drained = true
 				}
+			}
+			select {
+			case <-e.exitCh:
+				return
+			default:
 			}
 			e.ruleLog(rule.Name, "%s has changed", e.config.rel(filename))
 			e.ruleLog(rule.Name, "> %s", rule.Cmd)
