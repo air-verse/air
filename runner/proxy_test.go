@@ -595,6 +595,37 @@ func TestProxy_proxyHandler_HTMLContentDisposition(t *testing.T) {
 	}
 }
 
+// Media types and tag names are case-insensitive. A partial response must stay
+// untouched however its content type is written.
+func TestProxy_proxyHandler_UppercaseHTML(t *testing.T) {
+	const page = "<HTML><BODY>Hello</BODY></HTML>"
+	for _, tt := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{name: "full page", status: http.StatusOK, want: "<HTML><BODY>Hello<script>" + ProxyScript + "</script></BODY></HTML>"},
+		{name: "partial content", status: http.StatusPartialContent, want: page},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "Text/HTML; charset=utf-8")
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, page)
+			}))
+			defer srv.Close()
+
+			proxy := NewProxy(&cfgProxy{AppPort: getServerPort(t, srv)})
+			rec := httptest.NewRecorder()
+			proxy.proxyHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			require.Equal(t, tt.status, rec.Code)
+			assert.Equal(t, tt.want, rec.Body.String())
+			assert.Equal(t, strconv.Itoa(len(tt.want)), rec.Header().Get("Content-Length"))
+		})
+	}
+}
+
 // The app picks any coding the request allows, so it must not be offered one
 // that the proxy cannot decode. Otherwise the page gets no live reload script.
 func TestProxy_proxyHandler_AcceptEncoding(t *testing.T) {
