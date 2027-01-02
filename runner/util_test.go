@@ -1306,6 +1306,19 @@ func TestIsDangerousRootHomeIsSymlink(t *testing.T) {
 	}
 }
 
+func TestIsDangerousRootSymlinkToFilesystemRoot(t *testing.T) {
+	tmpDir := t.TempDir()
+	root := filepath.VolumeName(tmpDir) + string(filepath.Separator)
+	link := filepath.Join(tmpDir, "root")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+
+	isDangerous, desc := isDangerousRoot(link)
+	assert.True(t, isDangerous)
+	assert.Equal(t, fmt.Sprintf("root directory (%s)", root), desc)
+}
+
 func TestEqualPath(t *testing.T) {
 	assert.True(t, equalPath("/home/user", "/home/user", false))
 	assert.False(t, equalPath("/home/User", "/home/user", false))
