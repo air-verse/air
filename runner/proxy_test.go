@@ -628,7 +628,7 @@ func TestProxy_proxyHandler_UppercaseHTML(t *testing.T) {
 
 // Only the media type decides whether a response is HTML, not its parameters.
 func TestProxy_proxyHandler_HTMLMediaType(t *testing.T) {
-	const page = `{"html":"<body>Hello</body>"}`
+	const page = "<body>Hello</body>"
 	for _, tt := range []struct {
 		contentType string
 		inject      bool
