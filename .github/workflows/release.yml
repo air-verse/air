@@ -62,6 +62,9 @@ jobs:
         id: docker_build
         uses: docker/build-push-action@v7.4.0
         with:
+          # The default remote Git context has no .git directory, so the image
+          # would report its version as "dev".
+          context: .
           push: true
           platforms: linux/amd64,linux/arm64
           tags: cosmtrek/air:${{ env.VERSION }}
