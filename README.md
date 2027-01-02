@@ -37,6 +37,7 @@ Air is a live-reloading command line utility for developing Go applications. Run
     - [Startup banner](#startup-banner)
     - [Entrypoint](#entrypoint)
     - [Environment files](#environment-files)
+    - [When a pre-build command fails](#when-a-pre-build-command-fails)
     - [Platform-specific build overrides](#platform-specific-build-overrides)
     - [Watch rules: run a command instead of rebuilding](#watch-rules-run-a-command-instead-of-rebuilding)
     - [Proxy: reload the browser automatically](#proxy-reload-the-browser-automatically)
@@ -295,6 +296,23 @@ env_files = [".env.development", ".env"]
 ```
 
 If any file has a syntax error, Air keeps the previous environment for both the build and the app.
+
+### When a pre-build command fails
+
+Air runs `build.pre_cmd` in order before each build. If a command fails, Air logs the error and skips the remaining pre-build commands. By default, it still runs `build.cmd`.
+
+If your build depends on generated files, set `stop_on_error` in the main `[build]` section so a failed generator cannot trigger a build with stale files.
+
+```toml
+[build]
+pre_cmd = ["go generate ./..."]
+stop_on_error = true
+exclude_unchanged = true
+```
+
+With `stop_on_error = true`, a failed pre-build command stops the running binary and skips the build and run for that cycle. Air keeps watching for changes.
+
+Keep `exclude_unchanged` on if the generator rewrites watched files. Without it, each run triggers another build, even when the generated contents are the same.
 
 ### Platform-specific build overrides
 
