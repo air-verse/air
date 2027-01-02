@@ -119,11 +119,6 @@ func (e *Engine) runRule(idx int) {
 					drained = true
 				}
 			}
-			select {
-			case <-e.exitCh:
-				return
-			default:
-			}
 			e.ruleLog(rule.Name, "%s has changed", e.config.rel(filename))
 			e.ruleLog(rule.Name, "> %s", rule.Cmd)
 			if err := e.runCommand(rule.Cmd, nil); err != nil {
