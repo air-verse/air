@@ -23,6 +23,11 @@ func (e *Engine) killCmd(cmd *exec.Cmd) (pid int, err error) {
 	// Single TASKKILL execution to avoid double-kill bug
 	e.mainDebug("sending TASKKILL to process tree")
 	err = killProcessTree(pid)
+	if err != nil {
+		// Fall back to terminating the direct process so Wait cannot hang when
+		// TASKKILL is unavailable or fails while the process is still alive.
+		_ = cmd.Process.Kill()
+	}
 
 	// Wait for process to terminate and release resources
 	_, _ = cmd.Process.Wait()

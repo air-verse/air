@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -126,4 +127,45 @@ func TestNewCmdWindowsExeWarningCaseInsensitive(t *testing.T) {
 	buf.Reset()
 	_ = e.newCmd(`.\tmp\main`)
 	require.Contains(t, buf.String(), "CMD will not recognize non .exe file for execution")
+}
+
+func TestKillCmdWindowsFallbackWhenTaskkillMissing(t *testing.T) {
+	e := Engine{config: &Config{}}
+	e.config.Log.Silent = true
+	cmd, err := e.startCmd("Start-Sleep -Seconds 30")
+	require.NoError(t, err)
+
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+
+	t.Setenv("PATH", t.TempDir())
+
+	type result struct {
+		pid int
+		err error
+	}
+	done := make(chan result, 1)
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		pid, killErr := e.killCmd(cmd)
+		done <- result{pid: pid, err: killErr}
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	})
+
+	select {
+	case res := <-done:
+		require.ErrorIs(t, res.err, exec.ErrNotFound)
+		require.Equal(t, cmd.Process.Pid, res.pid)
+	case <-time.After(3 * time.Second):
+		require.FailNow(t, "killCmd hung waiting for process after TASKKILL failed")
+	}
+
+	state, err := windows.WaitForSingleObject(handle, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint32(windows.WAIT_OBJECT_0), state)
 }
